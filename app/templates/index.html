@@ -149,7 +149,8 @@
 
     <!-- Suche + Sortierung -->
     <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; width:100%;">
-      <input type="text" id="produkt-suche" placeholder="🔍 Produkt suchen…" oninput="produktSuche()"
+      <input type="text" id="produkt-suche" placeholder="🔍 Produkt oder Barcode suchen…" oninput="produktSuche()"
+             autocomplete="off" title="Name oder Barcode (EAN) – auch mit Handscanner; Enter öffnet einen einzelnen Treffer"
              style="flex:1; min-width:170px; padding:8px 12px; border:1px solid var(--border);
                     border-radius:8px; background:var(--card); color:var(--text); font-size:0.9rem;">
       <span style="font-size:0.72rem; color:var(--muted); font-weight:600; white-space:nowrap;">Sortieren:</span>
@@ -223,7 +224,7 @@
         {%- elif p.menge < p.mindestmenge and p.mindestmenge > 0 -%}{%- set statusfarbe = 'var(--danger)' -%}
         {%- elif p.ist_angebrochen -%}{%- set statusfarbe = '#fb923c' -%}
         {%- endif -%}
-        <tr id="p{{ p.id }}"{% if statusfarbe %} style="--statusfarbe: {{ statusfarbe }};"{% endif %}>
+        <tr id="p{{ p.id }}"{% if p.barcode %} data-barcode="{{ p.barcode }}"{% endif %}{% if statusfarbe %} style="--statusfarbe: {{ statusfarbe }};"{% endif %}>
           <td class="td-name">
             <a href="{{ url_for('produkt_detail', id=p.id) }}"
                style="color:inherit; text-decoration:none;"
@@ -532,21 +533,34 @@ document.getElementById('umlagern-modal').addEventListener('click', function(e) 
   if (e.target === this) this.style.display = 'none';
 });
 
-// Live-Suche: Produktzeilen nach Namen filtern
+// Live-Suche: Produktzeilen nach Namen oder Barcode (EAN) filtern
+function ohneNullen(code) { return code.replace(/^0+/, ''); }   // UPC-A = EAN-13 mit führender 0
 function produktSuche() {
   var q = document.getElementById('produkt-suche').value.toLowerCase().trim();
+  var istCode = /^\d{3,}$/.test(q);
   var rows = document.querySelectorAll('.table-wrap tbody tr');
-  var treffer = 0;
+  var treffer = [];
   rows.forEach(function(tr) {
     var nameEl = tr.querySelector('.td-name');
     var name = nameEl ? nameEl.textContent.toLowerCase() : '';
-    var sichtbar = name.indexOf(q) > -1;
+    var code = tr.getAttribute('data-barcode') || '';
+    var sichtbar = name.indexOf(q) > -1 ||
+                   (istCode && code && (code.indexOf(q) > -1 || ohneNullen(code) === ohneNullen(q)));
     tr.style.display = sichtbar ? '' : 'none';
-    if (sichtbar) treffer++;
+    if (sichtbar) treffer.push(tr);
   });
   var hinweis = document.getElementById('such-leer');
-  if (hinweis) hinweis.style.display = (treffer === 0 && q) ? 'block' : 'none';
+  if (hinweis) hinweis.style.display = (treffer.length === 0 && q) ? 'block' : 'none';
+  return treffer;
 }
+// Enter (Handscanner sendet Ziffern + Enter): genau ein Treffer → Produkt öffnen
+document.getElementById('produkt-suche').addEventListener('keydown', function(e) {
+  if (e.key !== 'Enter' || !this.value.trim()) return;
+  e.preventDefault();
+  var treffer = produktSuche();
+  var link = treffer.length === 1 ? treffer[0].querySelector('.td-name a') : null;
+  if (link) location.href = link.href;
+});
 
 </script>
 

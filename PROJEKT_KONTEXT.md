@@ -4,7 +4,7 @@
 Home Assistant Add-on für Haushalts-Vorratsverwaltung mit Rezepten, Einkaufslisten und Web-Import.
 
 **GitHub:** https://github.com/jenser1/ha-vorrat-addon
-**Aktuelle Version:** 1.8.3
+**Aktuelle Version:** 2.0.0
 
 ---
 
@@ -27,6 +27,7 @@ ha-vorrat-addon/
 ├── hacs.json
 ├── SECURITY.md
 ├── README.md
+├── ROADMAP.md           # Öffentliche Roadmap (feste Reihenfolge, mit Jens abgestimmt) – beim Release nachziehen
 ├── CHANGELOG.md         # Änderungen je Version – HA zeigt sie beim Update an (Format: "## X.Y.Z")
 ├── .gitattributes       # CHANGELOG.md immer mit LF (sonst greift HAs Regex nicht)
 ├── repository.json      # HA-Repository-Metadaten (name, url, maintainer)
@@ -35,6 +36,7 @@ ha-vorrat-addon/
     ├── app.py           # Flask-App (alle Routen & Logik)
     ├── translations.py  # DE/EN/FR/ES Übersetzungen
     ├── requirements.txt
+    ├── static/          # Icons, manifest.json, zxing-0.21.3.min.js + zxing-LICENSE.txt (lokal mitgeliefert)
     └── templates/
         ├── base.html              # Layout, Bottom-Nav, Themes
         ├── index.html             # Produktübersicht mit Stepper
@@ -234,6 +236,22 @@ Werte werden per direktem SQL gespeichert/geladen (nicht ORM).
   - Bild-Upload nach BILDER_DIR (/share/vorratsverwaltung/bilder), send_from_directory
   - Open Food Facts: /produkt/<id>/off-suche (Namenssuche) + /off-import (per Barcode/code)
     openfoodfacts_suche() nutzt search.openfoodfacts.org (Fallback /cgi/search.pl)
+- Barcode-Scan (seit 2.0.0, Grundlage PR #5 von redfox1921) – Scan-Box auf „Neues Produkt“ (JS inline in
+  produkt_form.html):
+  - Wege: Scanner der Companion-App über den External Bus des HA-Frontends (`bar_code/scan`;
+    `window.top.externalBus` wird nur während des Scans umgeleitet – interne, undokumentierte Schnittstelle),
+    Live-Kamera (BarcodeDetector, sonst ZXing; nur mit HTTPS), Foto-Scan (ZXing, auch über http://),
+    Handscanner/Tastatur ins EAN-Feld (Enter = Suchen)
+  - ZXing liegt lokal in app/static (kein fremdes Skript im HA-Origin) und wird erst bei Bedarf geladen
+  - GET /api/barcode/<code>: erst eigener Vorrat (barcode_varianten: UPC-A = EAN-13 mit führender 0), sonst
+    openfoodfacts_abrufen(); POST /api/barcode/<id>/zubuchen (AJAX mit X-CSRF-Token)
+  - scan_zubuchmenge(): Packung/Stück → 1, g/kg/ml/l → ganze Packung aus OFF
+    (off_inhalt_parsen(gesamt=True), Multipacks über _off_stueckzahl, Tausenderpunkte über _off_zahl)
+  - off_bild_speichern(): OFF-Bild über bild_herunterladen() (SSRF-geschützt), Typ per bild_endung()
+  - Feld „Barcode (EAN)“ in _produkt_felder.html (id f-barcode, vom Scan gefüllt) → barcode_aus_formular();
+    barcode_doppelt_hinweis() warnt, wenn ein anderes Produkt denselben Code hat
+  - Übersichtssuche: `<tr data-barcode>`; findet Teil-EAN und UPC/EAN mit führenden Nullen; Enter bei genau
+    einem Treffer öffnet das Produkt
 - Angebrochen-Balken auf der Detailseite: Füllstand-Schieberegler (angebrochen_prozent)
   - Route /produkt/<id>/anbruch (aktion=start/stop/set); unter 15 % → menge-1, angebrochen=0
   - farbige Füll-Div (orange, <15 % rot), Slider transparent darüber (WebKit-tauglich)
@@ -301,6 +319,8 @@ Werte werden per direktem SQL gespeichert/geladen (nicht ORM).
 - Lidl-Kochen: Zutaten werden per JavaScript geladen
   (nicht scrappbar), Anleitung funktioniert
 - HA Sensoren aktualisieren sich alle 5 Minuten
+- Scanner der Companion-App hängt an einer internen Schnittstelle des HA-Frontends (External Bus) –
+  bei größeren HA-Updates prüfen; ohne sie greifen Live-Kamera und Foto-Scan
 
 ---
 
@@ -360,9 +380,8 @@ stehen in `CLAUDE.local.md` – per `.gitignore` vom Upload ausgeschlossen.
 ---
 
 ## Nächste geplante Features
-- „Gekocht → Zutaten abziehen“: Dialog im Rezept + am Ende des Kochmodus (Portionen,
-  Haken je Zutat, offene Packung zuerst, dann frühestes MHD, Rückgängig) – baut auf
-  `rezept_abgleich()`/`produkt_bestaende()` auf
+- Barcode-Scan & Behälter mit QR-Code: Reihenfolge steht öffentlich in **ROADMAP.md** (Schritte 1–10,
+  Einfrieren/Einkochen zuletzt) – dort pflegen, nicht hier doppelt
 - Übersicht aufräumen: Filter als 3 Auswahllisten, Kacheln anklickbar, „A“-Knopf als Symbol
 - Doppelte Lagerorte (z.B. „Küche“ + „Küche “ mit Leerzeichen) zusammenführen + beim Speichern strippen
 - Übersetzungen: Niederländisch, Polnisch

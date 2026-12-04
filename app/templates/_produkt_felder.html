@@ -96,6 +96,16 @@
     {% endif %}
   </div>
 
+  <!-- Barcode: wird beim Scan gefüllt; macht das Produkt per Scan und über die Suche auffindbar -->
+  <div class="form-group">
+    <label>Barcode (EAN)
+      <span style="font-size:0.75rem; color:var(--muted); font-weight:400;">(optional)</span>
+    </label>
+    <input type="text" name="barcode" id="f-barcode" inputmode="numeric" autocomplete="off" maxlength="50"
+      value="{{ produkt.barcode if produkt and produkt.barcode else '' }}" placeholder="z. B. 4006040000000">
+    <span style="font-size:0.72rem; color:var(--muted);">Damit findet ein Scan oder die Suche in der Übersicht das Produkt.</span>
+  </div>
+
   <!-- Konservierung: Einfrieren / Einkochen -->
   <div class="form-group" style="grid-column: 1 / -1; border-top:1px solid var(--border); padding-top:14px; margin-top:4px;">
     <label style="font-weight:600;">Konservierung</label>

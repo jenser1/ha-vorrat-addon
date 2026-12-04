@@ -1580,8 +1580,8 @@ def produkt_neu():
             mhd=konserv_effektives_mhd(request.form, standard_mhd)
         )
         p.inhalt, p.inhalt_einheit = inhalt_aus_formular(request.form, p.einheit)
-        # Barcode-Scan: EAN + Nährwerte aus Open Food Facts mitspeichern
-        p.barcode = re.sub(r"\D", "", request.form.get("barcode", ""))[:50]
+        # Barcode (Scan oder von Hand) + Nährwerte aus Open Food Facts mitspeichern
+        p.barcode = barcode_aus_formular(request.form)
         for feld in ("kcal", "eiweiss", "fett", "kohlenhydrate"):
             setattr(p, feld, _zahl_oder_none(request.form.get(feld)))
         db.session.add(p)
@@ -1606,6 +1606,7 @@ def produkt_neu():
                 conn.commit()
         konservierung_felder_speichern(p.id, request.form)
         flash(f"'{p.name}' wurde hinzugefügt.", "success")
+        barcode_doppelt_hinweis(p)
         return redirect(url_for("index"))
     _vorwahl = ""
     if request.args.get("konserv") in ("eingefroren", "eingekocht"):
@@ -1680,6 +1681,9 @@ def produkt_bearbeiten(id):
     except ValueError:
         standard_mhd = None
     p.mhd = konserv_effektives_mhd(request.form, standard_mhd)
+    barcode_alt = p.barcode or ""
+    if "barcode" in request.form:   # alter, noch offener Formular-Tab ohne das Feld löscht nichts
+        p.barcode = barcode_aus_formular(request.form)
     produkt_bild_naehrwerte_notiz_speichern(p, request.form, request.files)
     db.session.commit()
     # Neue Werte als Stammdaten sichern
@@ -1697,6 +1701,8 @@ def produkt_bearbeiten(id):
         conn.commit()
     konservierung_felder_speichern(id, request.form)
     flash(f"'{p.name}' wurde gespeichert.", "success")
+    if p.barcode != barcode_alt:
+        barcode_doppelt_hinweis(p)
     if request.form.get("danach") == "uebersicht":
         return redirect(uebersicht_url(id))
     return redirect(url_for("produkt_detail", id=id))
@@ -1931,7 +1937,8 @@ def _off_zahl(roh, einheit):
 def _off_stueckzahl(t, treffer):
     """Anzahl Einzelpackungen um die Mengenangabe: '6 x 330 ml', '330 ml x 6', '6 Dosen à 330 ml', '6er'."""
     einheiten = r"(?:kg|gr|g|ml|cl|dl|l)\b"
-    m = (re.search(rf"(\d+)\s*(?:(?!{einheiten})[a-zäöü.]+\s*)?(?:x|×|\*|à|a|je|@)\s*$", t[:treffer.start()])
+    # Wort vor dem Trenner braucht ein Leerzeichen: sonst zählt das 'a' in '2 Pizza 350 g' als 'à'
+    m = (re.search(rf"(\d+)\s*(?:(?!{einheiten})[a-zäöü.]+\s+)?(?:x|×|\*|à|a|je|@)\s*$", t[:treffer.start()])
          or re.match(rf"\s*(?:x|×|\*)\s*(\d+)\b(?!\s*{einheiten})", t[treffer.end():])
          or re.search(r"\b(\d+)er\b", t))
     anzahl = int(m.group(1)) if m else 1
@@ -2082,6 +2089,20 @@ def barcode_varianten(code):
     if len(code) == 13 and code.startswith("0"):
         return [code, code[1:]]
     return [code]
+
+def barcode_aus_formular(form):
+    """Barcode-Feld des Produktformulars: nur Ziffern, höchstens 50 Zeichen."""
+    return re.sub(r"\D", "", form.get("barcode") or "")[:50]
+
+def barcode_doppelt_hinweis(p):
+    """Warnt, wenn ein anderes Produkt denselben Barcode hat – ein Scan findet nur eins davon."""
+    if not p.barcode:
+        return
+    andere = Produkt.query.filter(Produkt.barcode.in_(barcode_varianten(p.barcode)),
+                                  Produkt.id != p.id).first()
+    if andere:
+        flash(f"Hinweis: Den Barcode {p.barcode} hat auch „{andere.name}“ – ein Scan findet nur eins der beiden.",
+              "warning")
 
 def scan_zubuchmenge(p, code):
     """Vorschlag für einen Scan in der Einheit des Produkts: Packung/Stück = 1, bei g/kg/ml/l die

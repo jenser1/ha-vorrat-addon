@@ -90,7 +90,8 @@ CSS-Variablen in `base.html`).
 - Beim Release: Überschrift → exakt `## X.Y.Z` (kein Datum/„v"/Zusatz – HA schneidet die Update-Hinweise
   per Regex zwischen neuer und installierter Version aus, sonst zeigt es den ganzen Changelog),
   `version` in `config.yaml` gleich setzen, bei neuer Minor-Version die Tabelle in `SECURITY.md`,
-  `**Aktuelle Version:**` in `PROJEKT_KONTEXT.md`, README-Changelog nachziehen (siehe unten).
+  `**Aktuelle Version:**` in `PROJEKT_KONTEXT.md`, README-Changelog nachziehen (siehe unten),
+  in `ROADMAP.md` Umgesetztes nach ✅ verschieben und den Stand-Monat anpassen.
   Dann Commit, Tag `vX.Y.Z`, Push von `main` + Tag.
 - **README-Abschnitt „📝 Changelog"** zeigt immer genau **die aktuelle und die vorherige Version**
   (`### X.Y.Z – aktuelle Version` / `### X.Y.Z – vorherige Version`, Text wörtlich aus `CHANGELOG.md`,

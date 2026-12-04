@@ -27,7 +27,8 @@ https://github.com/user-attachments/assets/2beb3bbe-1006-4bad-8492-f8aa60174484
 - **Mindestmengen** – automatische Warnung bei Unterschreitung
 - Menge direkt per +/- Stepper anpassen
 - **✏️ Bearbeiten an einem Platz**: Klick auf den Produktnamen öffnet die Produktseite – dort stehen alle Angaben in einem Formular (Name, Menge, Inhalt, Lagerort, Kategorie, MHD, Gebinde, Einfrieren/Einkochen, Bild, Nährwerte, Notiz) mit einem Speichern-Knopf; „Speichern & zur Übersicht" springt zurück zur Zeile des Produkts. Dazu „verwendet in Rezepten"
-- **Bild & Nährwerte** per Foto-Upload oder automatisch über **Open Food Facts** (Namenssuche)
+- **📷 Barcode-Scan** beim Anlegen – mit dem Scanner der Home-Assistant-App (Android & iPhone), der Handykamera, per Foto oder mit einem Handscanner: Name, Packungsinhalt, Nährwerte und Bild kommen automatisch aus **Open Food Facts**; ein schon bekannter Barcode bucht nur die Menge zu. Die Suche in der Übersicht findet Produkte auch über den Barcode
+- **Bild & Nährwerte** per Foto-Upload oder automatisch über **Open Food Facts** (per Barcode oder Namenssuche)
 - **⚖️ Packungsinhalt**: optional „Inhalt pro Packung/Dose/Stück" (z. B. 500 g, 1 l) – die Übersicht zeigt dann „3 Packung · à 500 g · 1,5 kg"; Open Food Facts trägt den Inhalt automatisch ein
 - **Angebrochen-Balken**: Füllstand der offenen Packung per Schieberegler (mit Packungsinhalt auch in Gramm, z. B. „noch 300 g") – unter 15 % wird automatisch 1 abgezogen
 - **❄️ Einfrieren & 🥫 Einkochen**: Reste/Garten-Ernte konservieren – mit Behälter, Kennzeichnung (zum Wiedererkennen), Herkunft und automatischem „Verbrauchen bis"; Lagerorte als Gefrierfach markierbar
@@ -224,11 +225,19 @@ Datensparsam und komplett **lokal** – kein Konto, keine Cloud, keine Telemetri
 | Arbeitsspeicher im Betrieb | ~60–70 MB |
 | Datenbank | wenige MB – ein Eintrag ist nur ein paar hundert Byte (1000 Produkte ≈ 1 MB) |
 | Produktfotos | je Bild max. 5 MB (nur wenn du Fotos hinterlegst) |
-| Quellcode | ~0,4 MB |
+| Quellcode | ~1 MB (inkl. Barcode-Bibliothek) |
 
 <sub>\* grobe Schätzung; das Image wird einmalig beim Installieren/Update geladen.</sub>
 
 **Internet-Datenverkehr:** im Normalbetrieb praktisch **null**. Sensor-Updates (alle 5 Min) und Kalender-Sync laufen nur über die **lokale** HA-API. Internet nur bei aktiver Nutzung von **Web-Import** (~100–300 KB je Rezept) oder **Open Food Facts** (kleine JSON-Antwort + optional 1 Bild, max. 5 MB).
+
+---
+
+## 🗺️ Was als Nächstes kommt
+
+Die App wird laufend erweitert. Woran wir gerade arbeiten und was geplant ist – aktuell vor allem rund um den
+**Barcode-Scan** und **Behälter mit QR-Code** fürs Eingefrorene und Eingekochte – steht in der
+**[ROADMAP.md](ROADMAP.md)**. Wünsche und Ideen dazu gern als Issue!
 
 ---
 
@@ -256,7 +265,26 @@ Hier stehen die **aktuelle und die vorherige Version**. Alle älteren Versionen 
 Version schon fertig ist – stehen in der **[CHANGELOG.md](CHANGELOG.md)**.
 Home Assistant zeigt beim Update der App automatisch die neuen Einträge an.
 
-### 1.8.3 – aktuelle Version
+### 2.0.0 – aktuelle Version
+
+#### 📷 Barcode-Scan
+- Beim Anlegen eines Produkts: Barcode per Kamera (BarcodeDetector, ZXing als Fallback), Handscanner oder EAN-Eingabe erfassen
+- Name, Inhalt, Nährwerte und Bild kommen aus Open Food Facts; der Barcode wird gespeichert
+- Bereits bekannter Barcode: Menge zubuchen statt Dublette anlegen – bei Packung/Stück 1, bei g/kg/ml/l ist die Packungsgröße aus Open Food Facts vorbelegt und änderbar
+- In der Companion-App wird deren nativer Barcode-Scanner genutzt, auch ohne HTTPS
+- Im Browser ohne HTTPS (lokale `http://`-Adresse) wird der Barcode per Foto gelesen, weil Browser dort die Live-Kamera sperren
+- Neues Feld **Barcode (EAN)** im Produktformular: Ein Scan füllt es, auf der Produktseite lässt sich der Barcode auch nachträglich eintragen oder ändern. Hat ein anderes Produkt denselben Barcode, gibt es einen Hinweis
+- Die Suche in der Übersicht findet Produkte auch über den Barcode, auch mit Handscanner. Bleibt genau ein Treffer, öffnet Enter direkt das Produkt
+- 🙏 Den Barcode-Scan hat [@redfox1921](https://github.com/redfox1921) beigesteuert – danke!
+
+#### 🗺️ Roadmap
+- Neu: In der [ROADMAP.md](https://github.com/jenser1/ha-vorrat-addon/blob/main/ROADMAP.md) steht, woran wir arbeiten und was als Nächstes kommt – Wünsche gern als Issue
+
+#### 🐛 Fehlerbehebungen
+- Open Food Facts: Packungsgrößen mit Tausenderpunkt wie „1.000 g“ wurden als 1 g gelesen
+- Open Food Facts: Lieferte der Server statt eines Bildes eine Fehlerseite, landete sie als Produktbild – jetzt wird geprüft, ob es wirklich ein Bild ist
+
+### 1.8.3 – vorherige Version
 
 #### 👥 Portionen-Umrechner
 - Auf der Rezeptseite steht über den Zutaten jetzt **„👥 Für [−] 4 [+] Portionen“** – einfach auf 2, 3 oder 10 Portionen stellen (oder die Zahl eintippen), alle Mengen werden sofort umgerechnet
@@ -283,20 +311,3 @@ Home Assistant zeigt beim Update der App automatisch die neuen Einträge an.
 - Einstellungen: Die Kacheln für Sprache und Währung waren im Dunkel-Modus weiß – jetzt in den Farben des Themes
 
 💾 Die Datenbank wird beim Start automatisch ergänzt (Spalte für das Rezeptfoto) – vorhandene Rezepte bleiben unverändert.
-
-### 1.8.2 – vorherige Version
-
-#### 🗓️ Rezepte nach Saison & Anlass
-- Im Rezept-Formular lassen sich jetzt **Jahreszeiten und Anlässe** anhaken – mehrere auf einmal: 🌷 Frühling, ☀️ Sommer, 🍂 Herbst, ❄️ Winter, 🐣 Ostern, 🎄 Weihnachten, 🎆 Silvester, 🎭 Fasching, 🎃 Halloween, 🍖 Grillen, 🎂 Geburtstag
-- **Eigene Anlässe** einfach dazuschreiben (z. B. „Party“, mehrere mit Komma). Einmal benutzt, stehen sie bei allen Rezepten zur Auswahl
-- Die Anlässe erscheinen als Schildchen auf den **Rezeptkarten** und auf der **Rezeptseite**
-
-#### 🐛 Fehlerbehebungen
-- **Kästchen zum Anhaken zeigen wieder einen Haken** – z. B. „🛒 Fehlende Zutaten zur Einkaufsliste“ im Essensplaner und „Bild entfernen“ auf der Produktseite. Auch im Dunkel-Modus, in der gewählten Farbe
-- Rezeptseite, **„Fehlende Zutaten hinzufügen“**: Die Auswahl „➕ Neue Liste „Einkauf“ erstellen“ hat in Wirklichkeit auf die älteste vorhandene Liste geschrieben. Jetzt stehen dort nur deine Listen (die neueste ist vorausgewählt) – wie nach „🍳 Gekocht“. „➕ Neue Liste „Einkauf““ erscheint nur noch, wenn es noch gar keine Liste gibt
-- Essensplaner ohne Einkaufsliste: Der Hinweis sagt jetzt richtig, dass beim Speichern automatisch die Liste „Einkauf“ angelegt wird
-
-#### 📱 Kleinigkeiten
-- README: Ein **🎬 kurzes Video** zeigt die App in 30 Sekunden
-
-💾 Die Datenbank wird beim Start automatisch ergänzt (Spalte für Saison & Anlass) – vorhandene Rezepte bleiben unverändert.

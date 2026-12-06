@@ -144,21 +144,8 @@
       </div>
       <div id="zutaten-liste">
         {% if ergebnis.zutaten %}
-          {% for z in ergebnis.zutaten %}
-          <div class="zutat-zeile" style="display:flex; gap:6px; margin-bottom:6px; align-items:center;">
-            <input type="text" name="zutat_name" value="{{ z.name }}" placeholder="Zutat" style="flex:2;">
-            <input type="number" name="zutat_menge" value="{{ z.menge|int if z.menge == z.menge|int else z.menge }}"
-                   step="any" min="0" style="flex:1;">
-            <select name="zutat_einheit" style="flex:1;">
-              {% if z.einheit not in einheiten %}<option selected>{{ z.einheit }}</option>{% endif %}
-              {% for e in einheiten %}
-                <option {{ 'selected' if z.einheit == e }}>{{ e }}</option>
-              {% endfor %}
-            </select>
-            <button type="button" onclick="this.parentElement.remove()"
-                    style="background:none;border:none;cursor:pointer;font-size:1rem;color:var(--muted);">✕</button>
-          </div>
-          {% endfor %}
+          {% from "_zutat_zeile.html" import zutat_zeile %}
+          {% for z in ergebnis.zutaten %}{{ zutat_zeile(z, einheiten) }}{% endfor %}
         {% else %}
           {% for _ in range(4) %}
           <div class="zutat-zeile" style="display:flex; gap:6px; margin-bottom:6px; align-items:center;">

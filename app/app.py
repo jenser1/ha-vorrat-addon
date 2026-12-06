@@ -216,6 +216,26 @@ class Essensplan(db.Model):
 
 # ── PDF Extraktion ────────────────────────────────────────────────────────────
 
+_BUCHSTABE = re.compile(r"[A-Za-zÄÖÜäöüß]")
+# Hier endet das Rezept (Tipps, Nährwerte, Notizen, Fußbereich von Rezeptseiten-Ausdrucken)
+_PDF_ENDE = re.compile(r"^(tipps der community|nährwert|chefkoch check|notizen|zusammengefasst von"
+                       r"|rezept online aufrufen|werbung$|newsletter|folge uns|kommentieren|kommentare"
+                       r"|weitere rezepte|ähnliche rezepte|passende rezepte|beliebte rezepte|das könnte"
+                       r"|mehr zum thema|copyright|autor$|impressum|sitemap|rezept-empfehlung|über mich)", re.I)
+# Diese Wörter beginnen eine neue Zutat, keine Fortsetzung der vorigen Zeile
+_PDF_NEUE_ZUTAT = re.compile(r"^(?:(?:etwas|evtl|eventuell|nach belieben|ein|eine|einige|wenig|reichlich"
+                             r"|frisch gemahlen\w*)\b|n\.\s?b\.)", re.I)
+# Einzelne Zeilen ohne Rezeptinhalt (Seitenkopf, Zeiten, Nährwerte, Werbung)
+_PDF_MUELL = re.compile(
+    r"kcal|kJ|Eiweiß|Kohlenhydrate|Nährwert|http|www\.|"
+    r"Rezepte$|Rezeptkategor|Zurück zu|filiale\.|kaufland\.|"
+    r"QR-Code|Einkaufsliste\.$|Smartphone|Tablet|"
+    r"\d{2}\.\d{2}\.\d{4}|Rezept \|| - Rezept|^\d+ von \d+|^Notizen:?$|"
+    r"Zubereitungszeit|Arbeitszeit|Gesamtzeit|Ruhezeit|^Backzeit|Schwierigkeit|Rezeptautor|"
+    r"^Für \d+ Portion|^©|^(\d+\s*(Min|Std)\.?\s*)+$|Angaben pro|Foto:|Copyright|"
+    r"^([\d,.()]+\s*(g|mg|kcal|kj)?\s*)+$",
+    re.I)
+
 def pdf_text_bereinigen(text):
     if not text:
         return ""
@@ -225,7 +245,7 @@ def pdf_text_bereinigen(text):
     text = re.sub(r"[ \t]+,", ",", text)            # "Zucchini , grob" → "Zucchini, grob"
     text = re.sub(r",(?=[^\s\d])", ", ", text)      # "Oregano,frisch" → "Oregano, frisch" (1,5 bleibt)
     # "400 mlGemüsebrühe" → "400 ml Gemüsebrühe"
-    text = re.sub(r"(\d\s?(?:g|kg|mg|ml|cl|dl|l|EL|TL))(?=[A-ZÄÖÜ][a-zäöüß])", r"\1 ", text)
+    text = re.sub(rf"(\d\s?(?:{EINHEIT_RE}))(?=[A-ZÄÖÜ][a-zäöüß])", r"\1 ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return "\n".join(z.strip() for z in text.splitlines()).strip()
 
@@ -244,9 +264,13 @@ def pdfium_woerter_und_text(pdf_seite):
     tp = pdf_seite.get_textpage()
     try:
         hoehe = pdf_seite.get_height()
+        anzahl = tp.count_chars()
+        voll = tp.get_text_range()
+        # Zeichenindex = Textindex; nur Zeichen außerhalb der BMP würden das verschieben
+        einzeln = len(voll) != anzahl
         woerter, akt = [], None
-        for i in range(tp.count_chars()):
-            zeichen = tp.get_text_range(i, 1)
+        for i in range(anzahl):
+            zeichen = tp.get_text_range(i, 1) if einzeln else voll[i]
             if not zeichen or zeichen.isspace():
                 akt = None
                 continue
@@ -258,21 +282,32 @@ def pdfium_woerter_und_text(pdf_seite):
                 woerter.append(akt)
             akt["text"] += zeichen
             akt["x1"] = max(akt["x1"], rechts)
-        text = tp.get_text_range().replace("\r\n", "\n").replace("\r", "\n")
-        return woerter, text
+        return woerter, voll.replace("\r\n", "\n").replace("\r", "\n")
     finally:
         tp.close()
 
 def pdf_spalten_grenze(woerter, breite):
     """Mitte der breitesten senkrechten Lücke zwischen zwei Spalten oder None. Einzelne breite
     Wörter (z. B. im Titel) dürfen die Lücke kreuzen."""
+    # Je x-Position zählen, wie viele Wörter links enden bzw. rechts beginnen (Präfixsummen statt
+    # für jedes x alle Wörter zu durchlaufen)
+    groesse = int(breite) + 2
+    endet, beginnt = [0] * groesse, [0] * groesse
+    for w in woerter:
+        endet[min(max(math.ceil(w["x1"]), 0), groesse - 1)] += 1     # x1 <= x
+        beginnt[min(max(math.floor(w["x0"]), 0), groesse - 1)] += 1  # x0 >= x
+    links_bis, summe = [], 0
+    for n in endet:
+        summe += n
+        links_bis.append(summe)
+    rechts_ab, summe = [0] * groesse, 0
+    for x in range(groesse - 1, -1, -1):
+        summe += beginnt[x]
+        rechts_ab[x] = summe
+
     xs = range(int(breite * 0.15), int(breite * 0.85))
-    quer = {}
-    for x in xs:
-        links = sum(w["x1"] <= x for w in woerter)
-        rechts = sum(w["x0"] >= x for w in woerter)
-        if min(links, rechts) >= 5:
-            quer[x] = len(woerter) - links - rechts
+    quer = {x: len(woerter) - links_bis[x] - rechts_ab[x]
+            for x in xs if min(links_bis[x], rechts_ab[x]) >= 5}
     # Die echte Lücke wird von den wenigsten Wörtern gekreuzt (nur Titel o. Ä.)
     if not quer or min(quer.values()) > max(2, len(woerter) * 0.05):
         return None
@@ -298,7 +333,7 @@ def pdf_titel_nach_schrift(seite):
     """Erste Zeile in der größten Schrift der Seite, wenn sie deutlich größer als der Rest ist."""
     woerter = [w for w in seite.extract_words(x_tolerance=3, y_tolerance=3, extra_attrs=["size"])
                if "http" not in w["text"]]
-    textwoerter = [w for w in woerter if re.search(r"[A-Za-zÄÖÜäöüß]", w["text"])]
+    textwoerter = [w for w in woerter if _BUCHSTABE.search(w["text"])]
     if len(textwoerter) < 5:
         return ""
     groessen = sorted(w["size"] for w in textwoerter)
@@ -321,36 +356,30 @@ def pdf_titel_nach_schrift(seite):
     return titel if 2 < len(titel) < 100 else ""
 
 def pdf_spalten_extrahieren(seite, woerter=None, text=None):
-    """Trennt zweispaltige PDFs anhand von Wort-Koordinaten. Ohne woerter/text liest pdfplumber."""
-    if text is None:
-        text = seite.extract_text() or ""
+    """Trennt zweispaltige PDFs anhand von Wort-Koordinaten. Ohne woerter/text liest pdfplumber.
+    Einspaltig → (text, "")."""
+    def einspaltig():
+        return (text if text is not None else seite.extract_text() or ""), ""
+
     if woerter is None:
         woerter = seite.extract_words(x_tolerance=3, y_tolerance=3)
-    if not woerter:
-        return text, ""
+    grenze = pdf_spalten_grenze(woerter, seite.width) if woerter else None
+    if grenze is None:
+        return einspaltig()
 
-    breite = seite.width
-    grenze = pdf_spalten_grenze(woerter, breite)
-    if grenze is not None:
-        # Zeilen, die die Lücke kreuzen (Titel, Untertitel), bleiben ganz auf ihrer Startseite
-        zeilen = {}
-        for w in woerter:
-            zeilen.setdefault(round(w["top"] / 3), []).append(w)
-        links_woerter, rechts_woerter = [], []
-        for zeile in zeilen.values():
-            if any(w["x0"] < grenze < w["x1"] for w in zeile):
-                (links_woerter if min(w["x0"] for w in zeile) < grenze else rechts_woerter).extend(zeile)
-            else:
-                links_woerter.extend(w for w in zeile if w["x1"] <= grenze)
-                rechts_woerter.extend(w for w in zeile if w["x0"] >= grenze)
-    else:
-        # Keine echte Lücke: einspaltig. (Früher wurde dann an der Seitenmitte geteilt – das hat
-        # durchgehenden Fließtext mitten in der Zeile zerschnitten.)
-        return text, ""
-
-    if not rechts_woerter or len(rechts_woerter) < 5:
-        # Einspaltig
-        return text, ""
+    # Zeilen, die die Lücke kreuzen (Titel, Untertitel), bleiben ganz auf ihrer Startseite
+    zeilen = {}
+    for w in woerter:
+        zeilen.setdefault(round(w["top"] / 3), []).append(w)
+    links_woerter, rechts_woerter = [], []
+    for zeile in zeilen.values():
+        if any(w["x0"] < grenze < w["x1"] for w in zeile):
+            (links_woerter if min(w["x0"] for w in zeile) < grenze else rechts_woerter).extend(zeile)
+        else:
+            links_woerter.extend(w for w in zeile if w["x1"] <= grenze)
+            rechts_woerter.extend(w for w in zeile if w["x0"] >= grenze)
+    if len(rechts_woerter) < 5:
+        return einspaltig()
 
     # Spalten nach Y-Koordinate gruppieren (Zeilen rekonstruieren)
     def woerter_zu_text(wlist):
@@ -375,136 +404,98 @@ def pdf_spalten_extrahieren(seite, woerter=None, text=None):
 
     return woerter_zu_text(links_woerter), woerter_zu_text(rechts_woerter)
 
+def _pdf_ist_ueberschrift(zl, keys):
+    """Abschnitts-Überschrift: Zeile beginnt mit dem Stichwort und ist kurz (nicht "… am Vortag zubereiten.")."""
+    return len(zl) <= 40 and not zl.startswith("zubereitungszeit") and any(zl.startswith(k) for k in keys)
+
+def _pdf_ist_fortsetzung(z, vorige):
+    """Umbruch einer Zutat: "2 Zucchini, grob" + "gewürfelt", "1 EL Tomatenmark" + "3-fach konzentriert",
+    "Brauner Zucker" + "(gestrichen)"."""
+    if z.startswith("("):
+        return True
+    if not (z[0].islower() or re.match(r"^\d+-fach\b", z)) or _PDF_NEUE_ZUTAT.match(z):
+        return False
+    return ("," in vorige or bool(re.match(r"^\d", vorige)) or bool(re.search(r"\b(oder|und)$", vorige))
+            or z.lower() == "optional")
+
+def _pdf_abschnitt_aus_text(text):
+    """Zutaten- und Anleitungszeilen eines Textblocks, getrennt an den Überschriften."""
+    zutaten_z, anleitung_z, modus = [], [], None
+    for zeile in text.splitlines():
+        roh = zeile.strip()
+        zl = roh.lower()
+        if _PDF_ENDE.match(zl):
+            modus = None
+        elif _pdf_ist_ueberschrift(zl, _ZUTATEN_HEADER):
+            modus = "zutaten"
+        elif _pdf_ist_ueberschrift(zl, _SCHRITT_HEADER):
+            modus = "anleitung"
+        elif roh and modus == "zutaten":
+            # Aufzählung weg; Gruppenüberschriften ("Für die Fülle") und Fließtext sind keine Zutat
+            z = bullet_weg(roh)
+            if not z or re.match(r"^für (den|die|das)\b[^\d]*:?$", z, re.I) or not sieht_wie_zutat_aus(z):
+                continue
+            if zutaten_z and _pdf_ist_fortsetzung(z, zutaten_z[-1]):
+                zutaten_z[-1] += " " + z
+            else:
+                zutaten_z.append(z)
+        elif roh and modus == "anleitung":
+            # Zutaten-Kurzliste je Schritt ("• 1,5 kg Grünkohl • 400 ml Brühe") gehört nicht in den Text
+            if roh.startswith("•") or " • " in roh:
+                continue
+            # Schrittnummer aus der Randspalte, die ans Zeilenende gerutscht ist ("… beim 1")
+            anleitung_z.append(re.sub(r"\s\d$", "", roh) if len(roh.split()) >= 4 else roh)
+    return zutaten_z, anleitung_z
+
+def _pdf_erste_titelzeile(*texte):
+    """Erste kurze Zeile, die kein Seitenkopf, keine URL und kein Datum ist."""
+    for text in texte:
+        for z in text.splitlines():
+            z = z.strip()
+            if (z and len(z) < 100 and not re.match(r"^\d+$", z) and "http" not in z and "/" not in z
+                    and not _PDF_MUELL.search(z)):
+                return z
+    return ""
+
 def pdf_abschnitte_erkennen(links_text, rechts_text, gesamt_text, titel="", kopfzeilen=frozenset()):
     """Erkennt Titel, Zutaten und Anleitung aus getrennten Spalten. kopfzeilen: Zeilen, die auf
     mehreren Seiten gleich vorkommen (Kopf-/Fußzeilen von Webseiten-Ausdrucken)."""
-    abschnitte = {"titel": "", "zutaten": "", "anleitung": ""}
+    abschnitte = {"titel": titel or _pdf_erste_titelzeile(links_text, rechts_text, gesamt_text),
+                  "zutaten": "", "anleitung": ""}
 
-    zutaten_keys = ["zutaten", "zutaten:", "ingredients", "zutaten ("]
-    anleitung_keys = ["zubereitung", "zubereitung:", "anleitung", "preparation", "so wird", "zubereiten"]
-    # Überschrift = Zeile beginnt mit dem Stichwort und ist kurz (nicht "… am Vortag zubereiten.")
-    def ist_ueberschrift(zl, keys):
-        return len(zl) <= 40 and not zl.startswith("zubereitungszeit") and any(zl.startswith(k) for k in keys)
-    # Hier endet das Rezept (Tipps, Nährwerte, Notizen auf Rezeptseiten-Ausdrucken)
-    ENDE = re.compile(r"^(tipps der community|nährwert|chefkoch check|notizen|zusammengefasst von"
-                      r"|rezept online aufrufen|werbung$|newsletter|folge uns|kommentieren|kommentare"
-                      r"|weitere rezepte|ähnliche rezepte|passende rezepte|beliebte rezepte|das könnte"
-                      r"|mehr zum thema|copyright|autor$|impressum|sitemap|rezept-empfehlung|über mich)", re.I)
-    # Diese Wörter beginnen eine neue Zutat, keine Fortsetzung der vorigen Zeile
-    NEUE_ZUTAT = re.compile(r"^(?:(?:etwas|evtl|eventuell|nach belieben|ein|eine|einige|wenig|reichlich"
-                            r"|frisch gemahlen\w*)\b|n\.\s?b\.)", re.I)
-
-    def abschnitt_aus_text(text):
-        """Extrahiert Zutaten und Anleitung aus einem Textblock."""
-        zutaten_z = []
-        anleitung_z = []
-        modus = None
-        for zeile in text.splitlines():
-            zl = zeile.lower().strip()
-            if ENDE.match(zl):
-                modus = None
-                continue
-            if ist_ueberschrift(zl, zutaten_keys):
-                modus = "zutaten"
-                continue
-            elif ist_ueberschrift(zl, anleitung_keys):
-                modus = "anleitung"
-                continue
-            if zeile.strip():
-                if modus == "zutaten":
-                    # Aufzählungszeichen weg; Gruppenüberschriften wie "Für die Fülle" sind keine Zutat
-                    z = re.sub(r"^[•●▪·*–-]\s*", "", zeile.strip())
-                    if not z or re.match(r"^für (den|die|das)\b[^\d]*:?$", z, re.I):
-                        continue
-                    # Fließtext (Artikel rund ums Rezept) ist keine Zutat
-                    if (len(z.split()) > 10 or (len(z.split()) > 5 and z[-1] in ".?!:")
-                            or (len(z.split()) > 2 and z[-1] in ".?!" and not re.search(r"\d", z))):
-                        continue
-                    # Menge hinten ("Mehl 300 Gramm", "Zitronensaft etwas") nach vorne holen
-                    hinten = re.match(r"^(\D.*?)\s+(\d+(?:[.,]\d+)?(?:\s*(?:gramm|g|kg|milliliter|ml|liter|l|el|tl"
-                                      r"|esslöffel|teelöffel|stück|prise|prisen|dose|dosen|bund|packung))?|etwas)$", z, re.I)
-                    if hinten:
-                        z = f"{hinten.group(2)} {hinten.group(1)}"
-                    if zutaten_z and z.startswith("("):
-                        zutaten_z[-1] += " " + z
-                        continue
-                    # Umbruch einer Zutat: "2 Zucchini, grob" + "gewürfelt", "1 EL Tomatenmark" + "3-fach konzentriert"
-                    if zutaten_z and (z[0].islower() or re.match(r"^\d+-fach\b", z)) and not NEUE_ZUTAT.match(z):
-                        vorige = zutaten_z[-1]
-                        if ("," in vorige or re.match(r"^\d", vorige) or re.search(r"\b(oder|und)$", vorige)
-                                or z.lower() == "optional"):
-                            zutaten_z[-1] += " " + z
-                            continue
-                    zutaten_z.append(z)
-                elif modus == "anleitung":
-                    # Schrittnummer aus der Randspalte, die ans Zeilenende gerutscht ist ("… beim 1")
-                    a = zeile.strip()
-                    # Zutaten-Kurzliste je Schritt ("• 1,5 kg Grünkohl • 400 ml Brühe") gehört nicht in den Text
-                    if a.startswith("•") or " • " in a:
-                        continue
-                    if len(a.split()) >= 4:
-                        a = re.sub(r"\s\d$", "", a)
-                    anleitung_z.append(a)
-        return zutaten_z, anleitung_z
-
-    # Titel: größte Schrift auf Seite 1, sonst erster kurzer nicht-leerer Text
-    abschnitte["titel"] = titel
-    for text in ([] if titel else [links_text, rechts_text, gesamt_text]):
-        for z in text.splitlines():
-            if (z.strip() and len(z.strip()) < 100 and not re.match(r"^\d+$", z.strip())
-                    and not re.search(r"^\d+ von \d+|\d{2}\.\d{2}\.\d{4}", z)):
-                # Kein URL, kein "von X", kein Datum
-                if "http" not in z and "/" not in z:
-                    abschnitte["titel"] = z.strip()
-                    break
-        if abschnitte["titel"]:
-            break
+    def enthaelt(text, keys):
+        return any(k in text.lower() for k in keys)
 
     # Bei zweispaltigem Layout: linke Spalte = Zutaten, rechte = Anleitung
     if links_text and rechts_text:
-        # Linke Spalte auf Zutaten prüfen
-        if any(k in links_text.lower() for k in zutaten_keys):
-            z, a = abschnitt_aus_text(links_text)
-            abschnitte["zutaten"] = "\n".join(z)
-        if any(k in rechts_text.lower() for k in anleitung_keys):
-            z, a = abschnitt_aus_text(rechts_text)
-            abschnitte["anleitung"] = "\n".join(a)
+        if enthaelt(links_text, _ZUTATEN_HEADER):
+            abschnitte["zutaten"] = "\n".join(_pdf_abschnitt_aus_text(links_text)[0])
+        if enthaelt(rechts_text, _SCHRITT_HEADER):
+            abschnitte["anleitung"] = "\n".join(_pdf_abschnitt_aus_text(rechts_text)[1])
         # Manchmal auch andersrum
-        if not abschnitte["zutaten"] and any(k in rechts_text.lower() for k in zutaten_keys):
-            z, a = abschnitt_aus_text(rechts_text)
-            abschnitte["zutaten"] = "\n".join(z)
-        if not abschnitte["anleitung"] and any(k in links_text.lower() for k in anleitung_keys):
-            z, a = abschnitt_aus_text(links_text)
-            abschnitte["anleitung"] = "\n".join(a)
+        if not abschnitte["zutaten"] and enthaelt(rechts_text, _ZUTATEN_HEADER):
+            abschnitte["zutaten"] = "\n".join(_pdf_abschnitt_aus_text(rechts_text)[0])
+        if not abschnitte["anleitung"] and enthaelt(links_text, _SCHRITT_HEADER):
+            abschnitte["anleitung"] = "\n".join(_pdf_abschnitt_aus_text(links_text)[1])
         # Zutaten links gefunden, rechts steht die Anleitung aber ohne Überschrift
         if abschnitte["zutaten"] and not abschnitte["anleitung"]:
             rest = []
             for zeile in rechts_text.splitlines():
-                if ENDE.match(zeile.lower().strip()):
+                if _PDF_ENDE.match(zeile.lower().strip()):
                     break
                 rest.append(zeile)
             abschnitte["anleitung"] = "\n".join(rest)
 
     # Fallback: einspaltig
     if not abschnitte["zutaten"] and not abschnitte["anleitung"]:
-        z, a = abschnitt_aus_text(gesamt_text)
+        z, a = _pdf_abschnitt_aus_text(gesamt_text)
         abschnitte["zutaten"] = "\n".join(z)
         abschnitte["anleitung"] = "\n".join(a)
-
-    MUELL_PATTERN = re.compile(
-        r"kcal|kJ|Eiweiß|Kohlenhydrate|Nährwert|http|www\.|"
-        r"Rezepte$|Rezeptkategor|Zurück zu|filiale\.|kaufland\.|"
-        r"QR-Code|Einkaufsliste\.$|Smartphone|Tablet|"
-        r"\d{2}\.\d{2}\.\d{4}|Rezept \|| - Rezept|^\d+ von \d+|^Notizen:?$|"
-        r"Zubereitungszeit|Arbeitszeit|Gesamtzeit|Ruhezeit|^Backzeit|Schwierigkeit|Rezeptautor|"
-        r"^Für \d+ Portion|^©|^(\d+\s*(Min|Std)\.?\s*)+$|Angaben pro|Foto:|Copyright|"
-        r"^([\d,.()]+\s*(g|mg|kcal|kj)?\s*)+$",
-        re.I)
 
     def zeilen_bereinigen(text):
         # Zeilen ohne Buchstaben (Schrittnummern, Aufzählungspunkte) und Kopfzeilen jeder Seite fallen weg
         return "\n".join(z for z in text.splitlines()
-                         if re.search(r"[A-Za-zÄÖÜäöüß]", z) and not MUELL_PATTERN.search(z)
+                         if _BUCHSTABE.search(z) and not _PDF_MUELL.search(z)
                          and z.strip() not in kopfzeilen).strip()
 
     abschnitte["zutaten"] = zeilen_bereinigen(abschnitte["zutaten"])
@@ -512,34 +503,32 @@ def pdf_abschnitte_erkennen(links_text, rechts_text, gesamt_text, titel="", kopf
 
     # Zutaten aus allen Seiten zusammenführen:
     # Manche PDFs (z.B. Kaufland) haben letzte Zutaten auf Seite 2 links
-    if links_text and rechts_text:
-        extra_zutaten = []
+    if links_text and rechts_text and abschnitte["zutaten"]:
+        vorhandene = abschnitte["zutaten"].lower()
         anleitung_klein = abschnitte["anleitung"].lower()
-        for z in links_text.splitlines():
+        neue = []
+        for z in (z.strip() for z in links_text.splitlines()):
             # Keine Schritte ("1 Limette heiß abspülen …") und keine Zutaten-Kurzlisten der Schritte
-            if MUELL_PATTERN.search(z) or " • " in z or (z.strip() and z.strip().lower() in anleitung_klein):
+            if not z or _PDF_MUELL.search(z) or " • " in z or z.lower() in anleitung_klein:
                 continue
-            if re.match(r"^\d+\s*(g|kg|ml|l|EL|TL|Bund|Prise|Stück|Dose|Tasse|Pkg\.?|Packung)?\s+\S", z, re.I):
-                extra_zutaten.append(z.strip())
-            elif re.match(r"^(Salz|Pfeffer|Öl|Butter|Wasser|Zucker|Mehl)$", z.strip(), re.I):
-                extra_zutaten.append(z.strip())
-        # Nur hinzufügen was nicht schon drin ist
-        if abschnitte["zutaten"] and extra_zutaten:
-            vorhandene = abschnitte["zutaten"].lower()
-            neue = [z for z in extra_zutaten if z.lower() not in vorhandene]
-            if neue:
-                abschnitte["zutaten"] = abschnitte["zutaten"] + "\n" + "\n".join(neue)
+            if ((re.match(rf"^\d+\s*(?:{EINHEIT_RE})?\.?\s+\S", z, re.I)
+                    or re.match(r"^(Salz|Pfeffer|Öl|Butter|Wasser|Zucker|Mehl)$", z, re.I))
+                    and z.lower() not in vorhandene):
+                neue.append(z)
+        if neue:
+            abschnitte["zutaten"] += "\n" + "\n".join(neue)
 
-    # Titel aufräumen: " - Rezept | Supermarkt" entfernen
+    # Titel aufräumen: " - Rezept | Supermarkt" und "Seite Rezept: …" entfernen
     if abschnitte["titel"]:
-        abschnitte["titel"] = re.sub(r"\s*-\s*Rezept.*$", "", abschnitte["titel"], flags=re.I).strip()
-        abschnitte["titel"] = re.sub(r"\s*\|.*$", "", abschnitte["titel"]).strip()
-        abschnitte["titel"] = re.sub(r"^Chefkoch[\s-]*Rezept:\s*", "", abschnitte["titel"], flags=re.I).strip()
+        t = re.sub(r"\s*-\s*Rezept.*$", "", abschnitte["titel"], flags=re.I).strip()
+        t = re.sub(r"\s*\|.*$", "", t).strip()
+        abschnitte["titel"] = re.sub(r"^(?:[\w-]+\s+){0,2}Rezept:\s*", "", t, flags=re.I).strip()
 
     return abschnitte
 
 def pdf_text_extrahieren(pfad):
     """Extrahiert Text aus einer PDF mit Spalten-Unterstützung."""
+    from collections import Counter
     links_gesamt = []
     rechts_gesamt = []
     alle_texte = []
@@ -566,7 +555,7 @@ def pdf_text_extrahieren(pfad):
                     rechts_gesamt.append(pdf_text_bereinigen(rechts))
                     alle_texte.append(pdf_text_bereinigen(links + "\n" + rechts))
                 else:
-                    text = pdf_text_bereinigen(links or seitentext or seite.extract_text() or "")
+                    text = pdf_text_bereinigen(links)
                     alle_texte.append(text)
                     links_gesamt.append(text)
     finally:
@@ -577,10 +566,8 @@ def pdf_text_extrahieren(pfad):
     rechts_text = "\n\n".join(t for t in rechts_gesamt if t)
     gesamt = "\n\n".join(t for t in alle_texte if t)
 
-    zaehler = {}
-    for seitentext in alle_texte:
-        for z in {z.strip() for z in seitentext.splitlines() if len(z.strip()) > 3}:
-            zaehler[z] = zaehler.get(z, 0) + 1
+    # Zeilen, die auf mehreren Seiten gleich vorkommen, sind Kopf- oder Fußzeilen
+    zaehler = Counter(z for t in alle_texte for z in {l.strip() for l in t.splitlines() if len(l.strip()) > 3})
     kopfzeilen = frozenset(z for z, n in zaehler.items() if n >= 2)
 
     abschnitte = pdf_abschnitte_erkennen(links_text, rechts_text, gesamt, titel, kopfzeilen)
@@ -3162,14 +3149,30 @@ def menge_parsen(wert):
     except:
         return 1.0
 
+# Einheiten, die der Import vor einem Zutatennamen erkennt (eine Liste für Rezept- und PDF-Import)
+_IMPORT_EINHEITEN = ["Gramm", "Milliliter", "Liter", "Esslöffel", "Teelöffel", "Päckchen", "Packungen",
+                     "g", "kg", "mg", "ml", "cl", "dl", "l", "EL", "TL", "Prisen", "Prise", "Bund", "Stück",
+                     "Dosen", "Dose", "Packung", "Pkg", "Pck", "Tassen", "Tasse", "Becher", "Scheibe",
+                     "Scheiben", "Zehe", "Zehen", "cm", "Msp", "Zweig", "Zweige", "Stange", "Stangen",
+                     "Handvoll", "Glas", "Schuss", "Spritzer", "Knolle", "Kopf", "tbsp", "tsp", "cup",
+                     "oz", "lb", "handful", "bunch", "St", "St.", "Stk", "Stk."]
+# Längste zuerst, sonst passt "g" auf den Anfang von "Gramm"
+EINHEIT_RE = "|".join(re.escape(e) for e in sorted(_IMPORT_EINHEITEN, key=len, reverse=True))
+_DROPDOWN_BASIS = {("g", 1.0): "g", ("g", 1000.0): "kg", ("ml", 1.0): "ml", ("ml", 1000.0): "l",
+                   ("stück", 1.0): "Stück"}
+
 def _einheit_norm(e):
-    """Normalisiert Einheiten-Schreibweisen auf die Dropdown-Werte."""
+    """Normalisiert Einheiten-Schreibweisen auf die Dropdown-Werte (über die Einheiten-Tabellen
+    von einheit_schluessel/einheit_basis)."""
     e = (e or "").strip().rstrip(".")
-    mapping = {"st": "Stück", "stk": "Stück", "stück": "Stück", "pkg": "Packung", "pck": "Packung",
-               "päckchen": "Packung", "packungen": "Packung", "gramm": "g", "milliliter": "ml",
-               "liter": "l", "esslöffel": "EL", "teelöffel": "TL", "el": "EL", "tl": "TL", "prisen": "Prise",
-               "dosen": "Dose", "tassen": "Tasse"}
-    return mapping.get(e.lower(), e)
+    schluessel = einheit_schluessel(e)
+    dropdown = {x.lower(): x for x in EINHEITEN}
+    if schluessel in dropdown:
+        return dropdown[schluessel]
+    basis = _DROPDOWN_BASIS.get(einheit_basis(e))
+    if basis:
+        return basis
+    return {"prisen": "Prise", "tassen": "Tasse"}.get(schluessel, e)
 
 def zutat_parsen(text):
     """Zerlegt einen Zutaten-String in Menge, Einheit und Name."""
@@ -3183,13 +3186,6 @@ def zutat_parsen(text):
                   r"(EL|TL|Esslöffel|Teelöffel|Tassen?|Dosen?|Becher)\b\s*(.*)$", r"\1 \3 \4 (\2)", text, flags=re.I)
     # "60 bis 100 g Butter" / "1-2 TL Senf": Spanne als eine Mengenangabe behandeln
     text = re.sub(r"^(\d+(?:[.,]\d+)?)\s*(?:-|–|bis)\s*(\d+(?:[.,]\d+)?)(?=\s)", r"\1-\2", text)
-    # Lange Einheiten zuerst, sonst passt "g" auf den Anfang von "Gramm"
-    einheiten = ["Gramm", "Milliliter", "Liter", "Esslöffel", "Teelöffel", "Päckchen", "Packungen",
-                 "g", "kg", "ml", "cl", "dl", "l", "EL", "TL", "Prisen", "Prise", "Bund", "Stück",
-                 "Dosen", "Dose", "Packung", "Pkg", "Pck", "Tassen", "Tasse", "Becher", "Scheibe",
-                 "Scheiben", "Zehe", "Zehen", "cm", "Msp", "Zweig", "Zweige", "Stange", "Stangen",
-                 "Handvoll", "Glas", "Schuss", "Spritzer", "Knolle", "Kopf", "tbsp", "tsp", "cup",
-                 "oz", "lb", "handful", "bunch", "St", "St.", "Stk", "Stk."]
 
     # Kaufland-Format: "300 g | grüner Spargel" oder "4 | TK-Lachsfilets"
     if "|" in text:
@@ -3200,7 +3196,7 @@ def zutat_parsen(text):
             # Menge + Einheit im linken Teil parsen
             m = re.match(
                 r"^([\d\s\/½¼¾⅓⅔,\.]+)\s*("
-                + "|".join(re.escape(e) for e in einheiten)
+                + EINHEIT_RE
                 + r")\.?\s*$", menge_teil, re.I)
             if m:
                 return menge_parsen(m.group(1)), _einheit_norm(m.group(2)), name_teil
@@ -3214,12 +3210,13 @@ def zutat_parsen(text):
 
     m = re.match(
         r"^([\d\s\/½¼¾⅓⅔,\.\-]+)\s*("
-        + "|".join(re.escape(e) for e in einheiten)
+        + EINHEIT_RE
         + r")\.?\s+(.+)$", text, re.I)
     if m:
         menge, einheit = menge_parsen(m.group(1)), _einheit_norm(m.group(2))
-        if einheit.lower() in ("cl", "dl"):   # 4 cl → 40 ml (die Auswahl kennt nur ml/l)
-            menge, einheit = round(menge * (10 if einheit.lower() == "cl" else 100), 2), "ml"
+        faktor = {"cl": 10, "dl": 100}.get(einheit.lower())   # 4 cl → 40 ml (die Auswahl kennt nur ml/l)
+        if faktor:
+            menge, einheit = round(menge * faktor, 2), "ml"
         return menge, einheit, m.group(3).strip()
     # Nur Zahl am Anfang
     m2 = re.match(r"^([\d½¼¾⅓⅔][\d\s\/,\.\-]*?)\s+(.+)$", text)
@@ -3229,7 +3226,7 @@ def zutat_parsen(text):
     # Nachgestellte Menge (Lidl-Format): "Frühlingszwiebeln 3 St." / "Cherrytomaten 300 g"
     m3 = re.match(
         r"^(.+?)\s+([\d½¼¾⅓⅔][\d\s\/,\.]*)\s*("
-        + "|".join(re.escape(e) for e in einheiten)
+        + EINHEIT_RE
         + r")\.?\s*$", text, re.I)
     if m3:
         return menge_parsen(m3.group(2)), _einheit_norm(m3.group(3)), m3.group(1).strip()
@@ -3237,7 +3234,14 @@ def zutat_parsen(text):
     # Nachgestellte einheit-ohne-Zahl: "Salz Prise" / "Chiliflocken Prise"
     m4 = re.match(r"^(.+?)\s+(Prise|Bund|Handvoll|etwas|nach Geschmack)\.?\s*$", text, re.I)
     if m4:
+        if m4.group(2).lower() in ("etwas", "nach geschmack"):   # keine Einheit: "etwas Zitronensaft"
+            return 1.0, "Stück", f"{m4.group(2)} {m4.group(1).strip()}"
         return 1.0, m4.group(2), m4.group(1).strip()
+
+    # Nachgestellte Stückzahl ohne Einheit: "Eier 6", "Apfel, süß säuerlich 1" (nicht "Mehl Type 405")
+    m5 = re.match(r"^(\D.*?)\s+(\d{1,2})$", text)
+    if m5 and not re.search(r"\b(type|typ|größe|nr|gr)\.?$", m5.group(1), re.I):
+        return float(m5.group(2)), "Stück", m5.group(1).strip()
 
     return 1.0, "Stück", text
 
@@ -3716,6 +3720,16 @@ _SCHRITT_HEADER = ("zubereitung", "anleitung", "so geht", "so wird", "zubereiten
                    "instructions", "preparation", "method", "directions", "steps",
                    "und so", "los geht", "so einfach")
 
+def bullet_weg(z):
+    """Aufzählungszeichen und Nummerierung ("1." / "2)") am Zeilenanfang entfernen; "1.5 kg" bleibt."""
+    return re.sub(r"^\s*(?:\d+\s*[.)](?!\d)\s*|[-*•★☆▪▫◦●○–—☐▢]\s*)+", "", z).strip()
+
+def sieht_wie_zutat_aus(z):
+    """Beginnt mit Menge -> Zutat; oder kurze Zeile ohne Satzzeichen am Ende (kein Fließtext)."""
+    if re.match(r"^\s*[\d½¼¾⅓⅔]", z):
+        return True
+    return len(z) <= 45 and len(z.split()) <= 6 and not z.rstrip().endswith((".", "!", "?"))
+
 def _freitext_titel(z):
     """Deko/Emojis am Zeilenrand entfernen für eine Titelzeile."""
     return re.sub(r"^[\W_]+|[\W_]+$", "", z).strip()
@@ -3729,15 +3743,6 @@ def rezept_aus_text(text):
 
     def norm_header(z):
         return z.lower().strip().strip(":*#•★☆-–—▪▫◦●○ ").strip()
-
-    def bullet_weg(z):
-        return re.sub(r"^\s*(?:\d+\s*[.)]\s*|[-*•★☆▪▫◦●○–—☐▢]\s*)+", "", z).strip()
-
-    def sieht_wie_zutat_aus(z):
-        # Beginnt mit Menge -> Zutat; oder kurze Zeile ohne Satzzeichen am Ende
-        if re.match(r"^\s*[\d½¼¾⅓⅔]", z):
-            return True
-        return len(z) <= 45 and len(z.split()) <= 6 and not z.rstrip().endswith((".", "!", "?"))
 
     zeilen = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     titel = ""

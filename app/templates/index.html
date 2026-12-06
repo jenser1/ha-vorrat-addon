@@ -82,7 +82,7 @@
   display: flex; align-items: center; justify-content: center;
   cursor: pointer; touch-action: manipulation; line-height: 1;
 }
-.geb-btn        { width: 36px; background: #ffffff; color: #1f2937; font-size: 1.1rem; }
+.geb-btn        { width: 36px; font-size: 1.1rem; }
 .geb-btn-kiste  { padding: 0 12px; background: #fef3c7; border-color: #f59e0b; color: #92400e; font-size: 0.74rem; white-space: nowrap; }
 
 /* Rücksprung von der Produktseite (#p123): Zeile unter der festen Kopfleiste zeigen + kurz markieren */
@@ -338,7 +338,7 @@
 
 <!-- Einkaufsliste Modal -->
 <div id="einkauf-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:9999; align-items:center; justify-content:center;">
-  <div style="background:var(--card,white); border-radius:16px; padding:24px; width:90%; max-width:380px;">
+  <div style="background:var(--flaeche, var(--card, white)); border-radius:16px; padding:24px; width:90%; max-width:380px;">
     <h3 style="margin-bottom:16px; font-size:1rem;">🛒 Zur Einkaufsliste</h3>
     <form id="einkauf-form" method="post" action="">
       <input type="hidden" name="name" id="m-name">
@@ -354,15 +354,15 @@
       </div>
 
       <!-- Kisten Hilfe – nur bei Gebinde -->
-      <div id="m-gebinde-wahl" style="display:none; margin-bottom:12px; padding:10px; background:#eff6ff; border-radius:10px; font-size:0.85rem; color:#1e40af;">
+      <div id="m-gebinde-wahl" class="alert alert-info" style="display:none; margin-bottom:12px; padding:10px;">
         📦 Gebindegröße: <strong id="m-gebinde-zahl"></strong> Stück<br>
-        <span style="font-size:0.78rem; color:#3b82f6;">Menge wird automatisch umgerechnet (z.B. 2 Kisten = 2 × <span id="m-gebinde-zahl2"></span> Stück)</span>
+        <span style="font-size:0.78rem;">Menge wird automatisch umgerechnet (z.B. 2 Kisten = 2 × <span id="m-gebinde-zahl2"></span> Stück)</span>
         <div style="display:flex; gap:8px; margin-top:8px; align-items:center;">
           <label style="font-size:0.82rem; font-weight:600;">Kisten:</label>
           <input type="number" id="m-kisten" value="1" min="1" step="1"
-                 style="width:70px; padding:6px; border:1px solid #bfdbfe; border-radius:8px; font-size:0.9rem;"
+                 style="width:70px; padding:6px; border:1px solid var(--border); border-radius:8px; font-size:0.9rem;"
                  oninput="kistenZuMenge()">
-          <span style="font-size:0.78rem; color:#3b82f6;">→ <span id="m-kisten-result"></span></span>
+          <span style="font-size:0.78rem;">→ <span id="m-kisten-result"></span></span>
         </div>
       </div>
 
@@ -376,7 +376,7 @@
 
       <div style="display:flex; gap:8px;">
         <button type="button" onclick="submitModal()"
-                style="flex:1; padding:12px; background:#3b82f6; color:white; border:none; border-radius:10px; font-size:1rem; font-weight:600; cursor:pointer;">
+                style="flex:1; padding:12px; background:var(--primary); color:var(--auf-primary); border:none; border-radius:10px; font-size:1rem; font-weight:600; cursor:pointer;">
           ➕ Hinzufügen
         </button>
         <button type="button" onclick="document.getElementById('einkauf-modal').style.display='none'"
@@ -390,7 +390,7 @@
 
 <!-- Umlagern Modal -->
 <div id="umlagern-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:9999; align-items:center; justify-content:center;">
-  <div style="background:var(--card,white); border-radius:16px; padding:24px; width:90%; max-width:380px;">
+  <div style="background:var(--flaeche, var(--card, white)); border-radius:16px; padding:24px; width:90%; max-width:380px;">
     <h3 style="margin-bottom:6px; font-size:1rem;">📍 Umlagern</h3>
     <p id="u-info" style="font-size:0.82rem; color:var(--muted); margin-bottom:16px;"></p>
     <form id="umlagern-form" method="post" action="">
@@ -436,14 +436,14 @@
           {% if ort not in schnell_orte %}
             <button type="button" class="btn btn-ghost btn-sm"
                     onclick='document.getElementById("u-ziel").value={{ ort | tojson }}'
-                    style="font-size:0.78rem; border-color:#3b82f6; color:#3b82f6;">{{ ort }}</button>
+                    style="font-size:0.78rem; border-color:var(--primary); color:var(--primary);">{{ ort }}</button>
           {% endif %}
         {% endfor %}
       </div>
 
       <div style="display:flex; gap:8px;">
         <button type="submit"
-                style="flex:1; padding:12px; background:#3b82f6; color:white; border:none; border-radius:10px; font-size:1rem; font-weight:600; cursor:pointer;">
+                style="flex:1; padding:12px; background:var(--primary); color:var(--auf-primary); border:none; border-radius:10px; font-size:1rem; font-weight:600; cursor:pointer;">
           ✅ Umlagern
         </button>
         <button type="button" onclick="document.getElementById('umlagern-modal').style.display='none'"

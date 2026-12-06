@@ -36,7 +36,7 @@
         <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
           <span class="kat-tag">{{ p.kategorie }}</span>
           {% if p.lagerort %}<span style="font-size:0.82rem; color:var(--muted);">📍 {{ p.lagerort }}</span>{% endif %}
-          {% if p.ist_eingefroren %}<span style="font-size:0.78rem; color:#38bdf8; font-weight:600;">❄️ Tiefkühl{% if p.herkunft %} · {{ p.herkunft }}{% endif %}{% if p.konserv_datum %} · seit {{ p.konserv_datum.strftime('%d.%m.%Y') }}{% endif %}</span>{% elif p.ist_eingekocht %}<span style="font-size:0.78rem; color:#ea580c; font-weight:600;">🥫 Eingekocht{% if p.herkunft %} · {{ p.herkunft }}{% endif %}{% if p.konserv_datum %} · am {{ p.konserv_datum.strftime('%d.%m.%Y') }}{% endif %}</span>{% endif %}
+          {% if p.ist_eingefroren %}<span style="font-size:0.78rem; color:var(--frost); font-weight:600;">❄️ Tiefkühl{% if p.herkunft %} · {{ p.herkunft }}{% endif %}{% if p.konserv_datum %} · seit {{ p.konserv_datum.strftime('%d.%m.%Y') }}{% endif %}</span>{% elif p.ist_eingekocht %}<span style="font-size:0.78rem; color:#ea580c; font-weight:600;">🥫 Eingekocht{% if p.herkunft %} · {{ p.herkunft }}{% endif %}{% if p.konserv_datum %} · am {{ p.konserv_datum.strftime('%d.%m.%Y') }}{% endif %}</span>{% endif %}
           {% if (p.ist_eingefroren or p.ist_eingekocht) and p.markierung %}<span title="Kennzeichnung" style="display:inline-block; padding:1px 9px; border-radius:6px; background:#e0f2fe; color:#075985; font-family:monospace; font-size:0.85rem;">{{ p.markierung }}</span>{% endif %}
           {% if (p.ist_eingefroren or p.ist_eingekocht) and p.behaelter %}<span style="font-size:0.78rem; color:var(--muted);">· {{ p.behaelter }}</span>{% endif %}
         </div>

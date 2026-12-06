@@ -220,6 +220,7 @@ def pdf_text_bereinigen(text):
     if not text:
         return ""
     text = re.sub(r"-\n([a-zäöüß])", r"\1", text)
+    text = re.sub(r"[-]", "", text)     # Symbol-Schriften (Icons) aus Webseiten-Ausdrucken
     text = re.sub(r"[ \t]{2,}", " ", text)
     text = re.sub(r"[ \t]+,", ",", text)            # "Zucchini , grob" → "Zucchini, grob"
     text = re.sub(r",(?=[^\s\d])", ", ", text)      # "Oregano,frisch" → "Oregano, frisch" (1,5 bleibt)
@@ -261,18 +262,51 @@ def pdfium_woerter_und_text(pdf_seite):
         tp.close()
 
 def pdf_spalten_grenze(woerter, breite):
-    """x-Position der senkrechten Lücke zwischen zwei Spalten oder None. Einzelne breite Wörter
-    (z. B. im Titel) dürfen die Lücke kreuzen."""
-    beste = None
-    for x in range(int(breite * 0.2), int(breite * 0.8), 2):
+    """Mitte der breitesten senkrechten Lücke zwischen zwei Spalten oder None. Einzelne breite
+    Wörter (z. B. im Titel) dürfen die Lücke kreuzen."""
+    xs = range(int(breite * 0.15), int(breite * 0.85))
+    quer = {}
+    for x in xs:
         links = sum(w["x1"] <= x for w in woerter)
         rechts = sum(w["x0"] >= x for w in woerter)
-        quer = len(woerter) - links - rechts
-        if quer <= max(2, len(woerter) * 0.05) and min(links, rechts) >= 5:
-            wert = (min(links, rechts), -quer)
-            if beste is None or wert > beste[0]:
-                beste = (wert, x)
-    return beste[1] if beste else None
+        if min(links, rechts) >= 5:
+            quer[x] = len(woerter) - links - rechts
+    # Die echte Lücke wird von den wenigsten Wörtern gekreuzt (nur Titel o. Ä.)
+    if not quer or min(quer.values()) > max(2, len(woerter) * 0.05):
+        return None
+    wenigste = min(quer.values())
+    laeufe, start = [], None
+    for x in xs:
+        frei = quer.get(x, wenigste + 1) <= wenigste
+        if frei and start is None:
+            start = x
+        elif not frei and start is not None:
+            laeufe.append((start, x - 1))
+            start = None
+    if start is not None:
+        laeufe.append((start, xs[-1]))
+    laeufe = [l for l in laeufe if l[1] - l[0] >= 8]   # schmale Lücken sind nur Wortabstände
+    if not laeufe:
+        return None
+    a, b = max(laeufe, key=lambda l: l[1] - l[0])
+    return (a + b) // 2
+
+def pdf_titel_nach_schrift(seite):
+    """Erste Zeile in der größten Schrift der Seite, wenn sie deutlich größer als der Rest ist."""
+    woerter = [w for w in seite.extract_words(x_tolerance=3, y_tolerance=3, extra_attrs=["size"])
+               if "http" not in w["text"]]
+    textwoerter = [w for w in woerter if re.search(r"[A-Za-zÄÖÜäöüß]", w["text"])]
+    if len(textwoerter) < 5:
+        return ""
+    groessen = sorted(w["size"] for w in textwoerter)
+    groesste = groessen[-1]
+    if groesste < 1.3 * groessen[len(groessen) // 2]:
+        return ""
+    gross = [w for w in woerter if w["size"] >= groesste - 0.5]
+    oben = min(w["top"] for w in gross)
+    zeile = sorted((w for w in gross if abs(w["top"] - oben) < groesste * 0.6), key=lambda w: w["x0"])
+    titel = " ".join(w["text"] for w in zeile).strip()
+    return titel if 2 < len(titel) < 100 else ""
 
 def pdf_spalten_extrahieren(seite, woerter=None, text=None):
     """Trennt zweispaltige PDFs anhand von Wort-Koordinaten. Ohne woerter/text liest pdfplumber."""
@@ -330,12 +364,22 @@ def pdf_spalten_extrahieren(seite, woerter=None, text=None):
 
     return woerter_zu_text(links_woerter), woerter_zu_text(rechts_woerter)
 
-def pdf_abschnitte_erkennen(links_text, rechts_text, gesamt_text):
-    """Erkennt Titel, Zutaten und Anleitung aus getrennten Spalten."""
+def pdf_abschnitte_erkennen(links_text, rechts_text, gesamt_text, titel="", kopfzeilen=frozenset()):
+    """Erkennt Titel, Zutaten und Anleitung aus getrennten Spalten. kopfzeilen: Zeilen, die auf
+    mehreren Seiten gleich vorkommen (Kopf-/Fußzeilen von Webseiten-Ausdrucken)."""
     abschnitte = {"titel": "", "zutaten": "", "anleitung": ""}
 
     zutaten_keys = ["zutaten", "zutaten:", "ingredients", "zutaten ("]
     anleitung_keys = ["zubereitung", "zubereitung:", "anleitung", "preparation", "so wird", "zubereiten"]
+    # Überschrift = Zeile beginnt mit dem Stichwort und ist kurz (nicht "… am Vortag zubereiten.")
+    def ist_ueberschrift(zl, keys):
+        return len(zl) <= 40 and not zl.startswith("zubereitungszeit") and any(zl.startswith(k) for k in keys)
+    # Hier endet das Rezept (Tipps, Nährwerte, Notizen auf Rezeptseiten-Ausdrucken)
+    ENDE = re.compile(r"^(tipps der community|nährwerte|chefkoch check|notizen|zusammengefasst von"
+                      r"|rezept online aufrufen)", re.I)
+    # Diese Wörter beginnen eine neue Zutat, keine Fortsetzung der vorigen Zeile
+    NEUE_ZUTAT = re.compile(r"^(?:(?:etwas|evtl|eventuell|nach belieben|ein|eine|einige|wenig|reichlich"
+                            r"|frisch gemahlen\w*)\b|n\.\s?b\.)", re.I)
 
     def abschnitt_aus_text(text):
         """Extrahiert Zutaten und Anleitung aus einem Textblock."""
@@ -344,25 +388,37 @@ def pdf_abschnitte_erkennen(links_text, rechts_text, gesamt_text):
         modus = None
         for zeile in text.splitlines():
             zl = zeile.lower().strip()
-            if any(k in zl for k in zutaten_keys):
+            if ENDE.match(zl):
+                modus = None
+                continue
+            if ist_ueberschrift(zl, zutaten_keys):
                 modus = "zutaten"
                 continue
-            elif any(k in zl for k in anleitung_keys):
+            elif ist_ueberschrift(zl, anleitung_keys):
                 modus = "anleitung"
                 continue
             if zeile.strip():
                 if modus == "zutaten":
-                    # Umbruch einer Zutat: "2 Zucchini, grob" + "gewürfelt"
-                    if zutaten_z and zeile.strip()[0].islower() and "," in zutaten_z[-1]:
-                        zutaten_z[-1] += " " + zeile.strip()
-                        continue
-                    zutaten_z.append(zeile.strip())
+                    # Umbruch einer Zutat: "2 Zucchini, grob" + "gewürfelt", "1 EL Tomatenmark" + "3-fach konzentriert"
+                    z = zeile.strip()
+                    if zutaten_z and (z[0].islower() or re.match(r"^\d+-fach\b", z)) and not NEUE_ZUTAT.match(z):
+                        vorige = zutaten_z[-1]
+                        if ("," in vorige or re.match(r"^\d", vorige) or re.search(r"\b(oder|und)$", vorige)
+                                or z.lower() == "optional"):
+                            zutaten_z[-1] += " " + z
+                            continue
+                    zutaten_z.append(z)
                 elif modus == "anleitung":
-                    anleitung_z.append(zeile.strip())
+                    # Schrittnummer aus der Randspalte, die ans Zeilenende gerutscht ist ("… beim 1")
+                    a = zeile.strip()
+                    if len(a.split()) >= 4:
+                        a = re.sub(r"\s\d{1,2}$", "", a)
+                    anleitung_z.append(a)
         return zutaten_z, anleitung_z
 
-    # Titel aus erstem kurzen nicht-leeren Text
-    for text in [links_text, rechts_text, gesamt_text]:
+    # Titel: größte Schrift auf Seite 1, sonst erster kurzer nicht-leerer Text
+    abschnitte["titel"] = titel
+    for text in ([] if titel else [links_text, rechts_text, gesamt_text]):
         for z in text.splitlines():
             if z.strip() and len(z.strip()) < 100 and not re.match(r"^\d+$", z.strip()):
                 # Kein URL, kein "von X", kein Datum
@@ -388,6 +444,14 @@ def pdf_abschnitte_erkennen(links_text, rechts_text, gesamt_text):
         if not abschnitte["anleitung"] and any(k in links_text.lower() for k in anleitung_keys):
             z, a = abschnitt_aus_text(links_text)
             abschnitte["anleitung"] = "\n".join(a)
+        # Zutaten links gefunden, rechts steht die Anleitung aber ohne Überschrift
+        if abschnitte["zutaten"] and not abschnitte["anleitung"]:
+            rest = []
+            for zeile in rechts_text.splitlines():
+                if ENDE.match(zeile.lower().strip()):
+                    break
+                rest.append(zeile)
+            abschnitte["anleitung"] = "\n".join(rest)
 
     # Fallback: einspaltig
     if not abschnitte["zutaten"] and not abschnitte["anleitung"]:
@@ -399,11 +463,16 @@ def pdf_abschnitte_erkennen(links_text, rechts_text, gesamt_text):
         r"kcal|kJ|Eiweiß|Kohlenhydrate|Nährwert|http|www\.|"
         r"Rezepte$|Rezeptkategor|Zurück zu|filiale\.|kaufland\.|"
         r"QR-Code|Einkaufsliste\.$|Smartphone|Tablet|"
-        r"\d{2}\.\d{2}\.\d{4}|Rezept \|| - Rezept|^\d+ von \d+|^Notizen:?$",
+        r"\d{2}\.\d{2}\.\d{4}|Rezept \|| - Rezept|^\d+ von \d+|^Notizen:?$|"
+        r"Zubereitungszeit|Arbeitszeit|Gesamtzeit|Ruhezeit|^Backzeit|Schwierigkeit|Rezeptautor|"
+        r"^Für \d+ Portion|^©|^(\d+\s*(Min|Std)\.?\s*)+$",
         re.I)
 
     def zeilen_bereinigen(text):
-        return "\n".join(z for z in text.splitlines() if z.strip() and not MUELL_PATTERN.search(z)).strip()
+        # Zeilen ohne Buchstaben (Schrittnummern, Aufzählungspunkte) und Kopfzeilen jeder Seite fallen weg
+        return "\n".join(z for z in text.splitlines()
+                         if re.search(r"[A-Za-zÄÖÜäöüß]", z) and not MUELL_PATTERN.search(z)
+                         and z.strip() not in kopfzeilen).strip()
 
     abschnitte["zutaten"] = zeilen_bereinigen(abschnitte["zutaten"])
     abschnitte["anleitung"] = zeilen_bereinigen(abschnitte["anleitung"])
@@ -430,6 +499,7 @@ def pdf_abschnitte_erkennen(links_text, rechts_text, gesamt_text):
     if abschnitte["titel"]:
         abschnitte["titel"] = re.sub(r"\s*-\s*Rezept.*$", "", abschnitte["titel"], flags=re.I).strip()
         abschnitte["titel"] = re.sub(r"\s*\|.*$", "", abschnitte["titel"]).strip()
+        abschnitte["titel"] = re.sub(r"^Chefkoch[\s-]*Rezept:\s*", "", abschnitte["titel"], flags=re.I).strip()
 
     return abschnitte
 
@@ -440,6 +510,7 @@ def pdf_text_extrahieren(pfad):
     alle_texte = []
 
     pdfium_doc = None
+    titel = ""
     try:
         with pdfplumber.open(pfad) as doc:
             for i, seite in enumerate(doc.pages):
@@ -449,6 +520,8 @@ def pdf_text_extrahieren(pfad):
                     if pdfium_doc is None:
                         pdfium_doc = pypdfium2.PdfDocument(pfad)
                     woerter, seitentext = pdfium_woerter_und_text(pdfium_doc[i])
+                elif i == 0:
+                    titel = pdf_titel_nach_schrift(seite)
                 links, rechts = pdf_spalten_extrahieren(seite, woerter, seitentext)
                 if rechts:
                     links_gesamt.append(pdf_text_bereinigen(links))
@@ -466,7 +539,13 @@ def pdf_text_extrahieren(pfad):
     rechts_text = "\n\n".join(t for t in rechts_gesamt if t)
     gesamt = "\n\n".join(t for t in alle_texte if t)
 
-    abschnitte = pdf_abschnitte_erkennen(links_text, rechts_text, gesamt)
+    zaehler = {}
+    for seitentext in alle_texte:
+        for z in {z.strip() for z in seitentext.splitlines() if len(z.strip()) > 3}:
+            zaehler[z] = zaehler.get(z, 0) + 1
+    kopfzeilen = frozenset(z for z, n in zaehler.items() if n >= 2)
+
+    abschnitte = pdf_abschnitte_erkennen(links_text, rechts_text, gesamt, titel, kopfzeilen)
     return gesamt, abschnitte
 
 # ── Ingress Middleware ─────────────────────────────────────────────────────────

@@ -5,6 +5,7 @@
 ### 🐛 Fehlerbehebungen
 - PDF-Import: PDFs ohne Zeichenbreiten (z. B. aus Koch-Apps, erzeugt mit dart_pdf) lieferten Buchstabensalat – solche Seiten liest die App jetzt über pdfium
 - PDF-Import: Zweispaltige Rezepte werden an der echten Lücke zwischen den Spalten getrennt statt immer in der Seitenmitte; umbrochene Zutaten („2 Zucchini, grob“ + „gewürfelt“) werden wieder zu einer Zeile
+- PDF-Import: Ausgedruckte Rezeptseiten (z. B. Chefkoch im Browser als PDF gespeichert) – Titel aus der größten Schrift, Kopf- und Fußzeilen jeder Seite, Zeitangaben, Symbole, Tipps der Community und Nährwerte landen nicht mehr in Zutaten oder Anleitung
 
 ## 2.0.0
 

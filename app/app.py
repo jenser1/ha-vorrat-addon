@@ -221,25 +221,91 @@ def pdf_text_bereinigen(text):
         return ""
     text = re.sub(r"-\n([a-zäöüß])", r"\1", text)
     text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r"[ \t]+,", ",", text)            # "Zucchini , grob" → "Zucchini, grob"
+    text = re.sub(r",(?=[^\s\d])", ", ", text)      # "Oregano,frisch" → "Oregano, frisch" (1,5 bleibt)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return "\n".join(z.strip() for z in text.splitlines()).strip()
 
-def pdf_spalten_extrahieren(seite):
-    """Trennt zweispaltige PDFs anhand von Wort-Koordinaten."""
-    woerter = seite.extract_words(x_tolerance=3, y_tolerance=3)
+def pdf_breiten_fehlen(seite):
+    """Manche PDF-Erzeuger (z. B. dart_pdf) schreiben keine Zeichenbreiten. pdfminer nimmt dann für
+    jedes Zeichen 1 em an: Wörter überlappen und ihre Buchstaben geraten durcheinander."""
+    zeichen = [c for c in seite.chars if c.get("size")]
+    if len(zeichen) < 20:
+        return False
+    gleich = sum(abs((c["x1"] - c["x0"]) - c["size"]) < 0.02 * c["size"] for c in zeichen)
+    return gleich > 0.9 * len(zeichen)
+
+def pdfium_woerter_und_text(pdf_seite):
+    """Wörter (mit Koordinaten wie bei pdfplumber) und Text einer Seite über pdfium, das die echten
+    Glyphenbreiten aus der eingebetteten Schrift liest."""
+    tp = pdf_seite.get_textpage()
+    try:
+        hoehe = pdf_seite.get_height()
+        woerter, akt = [], None
+        for i in range(tp.count_chars()):
+            zeichen = tp.get_text_range(i, 1)
+            if not zeichen or zeichen.isspace():
+                akt = None
+                continue
+            links, unten, rechts, oben = tp.get_charbox(i, loose=True)
+            if akt and (links < akt["x1"] - 1 or abs((hoehe - oben) - akt["top"]) > 2):
+                akt = None
+            if akt is None:
+                akt = {"text": "", "x0": links, "x1": rechts, "top": hoehe - oben, "bottom": hoehe - unten}
+                woerter.append(akt)
+            akt["text"] += zeichen
+            akt["x1"] = max(akt["x1"], rechts)
+        text = tp.get_text_range().replace("\r\n", "\n").replace("\r", "\n")
+        return woerter, text
+    finally:
+        tp.close()
+
+def pdf_spalten_grenze(woerter, breite):
+    """x-Position der senkrechten Lücke zwischen zwei Spalten oder None. Einzelne breite Wörter
+    (z. B. im Titel) dürfen die Lücke kreuzen."""
+    beste = None
+    for x in range(int(breite * 0.2), int(breite * 0.8), 2):
+        links = sum(w["x1"] <= x for w in woerter)
+        rechts = sum(w["x0"] >= x for w in woerter)
+        quer = len(woerter) - links - rechts
+        if quer <= max(2, len(woerter) * 0.05) and min(links, rechts) >= 5:
+            wert = (min(links, rechts), -quer)
+            if beste is None or wert > beste[0]:
+                beste = (wert, x)
+    return beste[1] if beste else None
+
+def pdf_spalten_extrahieren(seite, woerter=None, text=None):
+    """Trennt zweispaltige PDFs anhand von Wort-Koordinaten. Ohne woerter/text liest pdfplumber."""
+    if text is None:
+        text = seite.extract_text() or ""
+    if woerter is None:
+        woerter = seite.extract_words(x_tolerance=3, y_tolerance=3)
     if not woerter:
-        return seite.extract_text() or "", ""
+        return text, ""
 
     breite = seite.width
-    mitte = breite * 0.5
-
-    # Prüfe ob wirklich zwei Spalten vorhanden (Wörter auf beiden Seiten)
-    links_woerter = [w for w in woerter if w["x0"] < mitte - 20]
-    rechts_woerter = [w for w in woerter if w["x0"] > mitte + 20]
+    grenze = pdf_spalten_grenze(woerter, breite)
+    if grenze is not None:
+        # Zeilen, die die Lücke kreuzen (Titel, Untertitel), bleiben ganz auf ihrer Startseite
+        zeilen = {}
+        for w in woerter:
+            zeilen.setdefault(round(w["top"] / 3), []).append(w)
+        links_woerter, rechts_woerter = [], []
+        for zeile in zeilen.values():
+            if any(w["x0"] < grenze < w["x1"] for w in zeile):
+                (links_woerter if min(w["x0"] for w in zeile) < grenze else rechts_woerter).extend(zeile)
+            else:
+                links_woerter.extend(w for w in zeile if w["x1"] <= grenze)
+                rechts_woerter.extend(w for w in zeile if w["x0"] >= grenze)
+    else:
+        mitte = breite * 0.5
+        # Prüfe ob wirklich zwei Spalten vorhanden (Wörter auf beiden Seiten)
+        links_woerter = [w for w in woerter if w["x0"] < mitte - 20]
+        rechts_woerter = [w for w in woerter if w["x0"] > mitte + 20]
 
     if not rechts_woerter or len(rechts_woerter) < 5:
         # Einspaltig
-        return seite.extract_text() or "", ""
+        return text, ""
 
     # Spalten nach Y-Koordinate gruppieren (Zeilen rekonstruieren)
     def woerter_zu_text(wlist):
@@ -286,6 +352,10 @@ def pdf_abschnitte_erkennen(links_text, rechts_text, gesamt_text):
                 continue
             if zeile.strip():
                 if modus == "zutaten":
+                    # Umbruch einer Zutat: "2 Zucchini, grob" + "gewürfelt"
+                    if zutaten_z and zeile.strip()[0].islower() and "," in zutaten_z[-1]:
+                        zutaten_z[-1] += " " + zeile.strip()
+                        continue
                     zutaten_z.append(zeile.strip())
                 elif modus == "anleitung":
                     anleitung_z.append(zeile.strip())
@@ -329,7 +399,7 @@ def pdf_abschnitte_erkennen(links_text, rechts_text, gesamt_text):
         r"kcal|kJ|Eiweiß|Kohlenhydrate|Nährwert|http|www\.|"
         r"Rezepte$|Rezeptkategor|Zurück zu|filiale\.|kaufland\.|"
         r"QR-Code|Einkaufsliste\.$|Smartphone|Tablet|"
-        r"\d{2}\.\d{2}\.\d{4}|Rezept \|| - Rezept|^\d+ von \d+",
+        r"\d{2}\.\d{2}\.\d{4}|Rezept \|| - Rezept|^\d+ von \d+|^Notizen:?$",
         re.I)
 
     def zeilen_bereinigen(text):
@@ -369,17 +439,28 @@ def pdf_text_extrahieren(pfad):
     rechts_gesamt = []
     alle_texte = []
 
-    with pdfplumber.open(pfad) as doc:
-        for i, seite in enumerate(doc.pages):
-            links, rechts = pdf_spalten_extrahieren(seite)
-            if rechts:
-                links_gesamt.append(pdf_text_bereinigen(links))
-                rechts_gesamt.append(pdf_text_bereinigen(rechts))
-                alle_texte.append(pdf_text_bereinigen(links + "\n" + rechts))
-            else:
-                text = pdf_text_bereinigen(links or seite.extract_text() or "")
-                alle_texte.append(text)
-                links_gesamt.append(text)
+    pdfium_doc = None
+    try:
+        with pdfplumber.open(pfad) as doc:
+            for i, seite in enumerate(doc.pages):
+                woerter = seitentext = None
+                if pdf_breiten_fehlen(seite):
+                    import pypdfium2   # kommt mit pdfplumber, nur für solche PDFs nötig
+                    if pdfium_doc is None:
+                        pdfium_doc = pypdfium2.PdfDocument(pfad)
+                    woerter, seitentext = pdfium_woerter_und_text(pdfium_doc[i])
+                links, rechts = pdf_spalten_extrahieren(seite, woerter, seitentext)
+                if rechts:
+                    links_gesamt.append(pdf_text_bereinigen(links))
+                    rechts_gesamt.append(pdf_text_bereinigen(rechts))
+                    alle_texte.append(pdf_text_bereinigen(links + "\n" + rechts))
+                else:
+                    text = pdf_text_bereinigen(links or seitentext or seite.extract_text() or "")
+                    alle_texte.append(text)
+                    links_gesamt.append(text)
+    finally:
+        if pdfium_doc is not None:
+            pdfium_doc.close()
 
     links_text = "\n\n".join(t for t in links_gesamt if t)
     rechts_text = "\n\n".join(t for t in rechts_gesamt if t)

@@ -1,5 +1,11 @@
 # Changelog
 
+## Nächste Version
+
+### 🐛 Fehlerbehebungen
+- PDF-Import: PDFs ohne Zeichenbreiten (z. B. aus Koch-Apps, erzeugt mit dart_pdf) lieferten Buchstabensalat – solche Seiten liest die App jetzt über pdfium
+- PDF-Import: Zweispaltige Rezepte werden an der echten Lücke zwischen den Spalten getrennt statt immer in der Seitenmitte; umbrochene Zutaten („2 Zucchini, grob“ + „gewürfelt“) werden wieder zu einer Zeile
+
 ## 2.0.0
 
 ### 📷 Barcode-Scan

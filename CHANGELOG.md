@@ -2,6 +2,11 @@
 
 ## Nächste Version
 
+### 📄 Rezept-Import
+- PDF-Import: Zutaten werden wie beim Web-Import in **Menge, Einheit und Name** zerlegt („500 g Schafskäse“ → 500 · g · Schafskäse) statt alle als „1 Stück“
+- Zutaten-Erkennung (PDF, Web, Text): Kommazahlen („1,5 kg“), Spannen („60 bis 100 g“ → 100 g), „ca.“, „eine Prise“, ausgeschriebene Einheiten (Gramm, Milliliter, Teelöffel, Päckchen …), cl/dl in ml und „gehäufte EL“
+- Einheiten außerhalb der Auswahl (z. B. Bund, Zehe) bleiben beim Import erhalten statt auf „Stück“ zu springen
+
 ### 🐛 Fehlerbehebungen
 - PDF-Import: PDFs ohne Zeichenbreiten (z. B. aus Koch-Apps, erzeugt mit dart_pdf) lieferten Buchstabensalat – solche Seiten liest die App jetzt über pdfium
 - PDF-Import: Zweispaltige Rezepte werden an der echten Lücke zwischen den Spalten getrennt statt immer in der Seitenmitte; umbrochene Zutaten („2 Zucchini, grob“ + „gewürfelt“) werden wieder zu einer Zeile

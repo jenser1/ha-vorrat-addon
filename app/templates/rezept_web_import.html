@@ -148,8 +148,9 @@
           <div class="zutat-zeile" style="display:flex; gap:6px; margin-bottom:6px; align-items:center;">
             <input type="text" name="zutat_name" value="{{ z.name }}" placeholder="Zutat" style="flex:2;">
             <input type="number" name="zutat_menge" value="{{ z.menge|int if z.menge == z.menge|int else z.menge }}"
-                   step="0.1" min="0" style="flex:1;">
+                   step="any" min="0" style="flex:1;">
             <select name="zutat_einheit" style="flex:1;">
+              {% if z.einheit not in einheiten %}<option selected>{{ z.einheit }}</option>{% endif %}
               {% for e in einheiten %}
                 <option {{ 'selected' if z.einheit == e }}>{{ e }}</option>
               {% endfor %}

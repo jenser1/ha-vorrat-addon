@@ -3031,6 +3031,9 @@ def rezept_pdf_import():
     return render_template("rezept_pdf_import.html",
         extrahierter_text=extrahierter_text,
         abschnitte=abschnitte,
+        # Wie beim Web-Import: jede Zeile in Menge, Einheit und Name zerlegen
+        zutaten_liste=[dict(zip(("menge", "einheit", "name"), zutat_parsen(z)))
+                       for z in (abschnitte.get("zutaten") or "").splitlines() if z.strip()],
         einheiten=EINHEITEN,
         einkauf_count=einkauf_count)
 
@@ -3143,10 +3146,14 @@ def menge_parsen(wert):
     """Konvertiert Mengenangaben wie '1/2', '½' in Float."""
     if not wert:
         return 1.0
-    wert = str(wert).strip()
+    wert = str(wert).strip().replace(",", ".")       # "1,5" ist 1.5, nicht 1
     brueche = {"½": 0.5, "¼": 0.25, "¾": 0.75, "⅓": 0.33, "⅔": 0.67}
     for b, f in brueche.items():
         wert = wert.replace(b, str(f))
+    # Spanne "60 bis 100" / "1-2": die größere Menge, damit beim Einkauf genug da ist
+    spanne = re.match(r"^\s*[\d.]+\s*(?:-|–|bis)\s*([\d.]+)\s*$", wert)
+    if spanne:
+        wert = spanne.group(1)
     try:
         if "/" in wert:
             z, n = wert.split("/", 1)
@@ -3158,15 +3165,30 @@ def menge_parsen(wert):
 def _einheit_norm(e):
     """Normalisiert Einheiten-Schreibweisen auf die Dropdown-Werte."""
     e = (e or "").strip().rstrip(".")
-    mapping = {"st": "Stück", "stk": "Stück", "stück": "Stück", "pkg": "Packung"}
+    mapping = {"st": "Stück", "stk": "Stück", "stück": "Stück", "pkg": "Packung", "pck": "Packung",
+               "päckchen": "Packung", "packungen": "Packung", "gramm": "g", "milliliter": "ml",
+               "liter": "l", "esslöffel": "EL", "teelöffel": "TL", "el": "EL", "tl": "TL", "prisen": "Prise",
+               "dosen": "Dose", "tassen": "Tasse"}
     return mapping.get(e.lower(), e)
 
 def zutat_parsen(text):
     """Zerlegt einen Zutaten-String in Menge, Einheit und Name."""
     text = html_bereinigen(text).strip()
-    einheiten = ["g", "kg", "ml", "l", "EL", "TL", "Prise", "Bund", "Stück",
-                 "Dose", "Packung", "Pkg", "Tasse", "Becher", "Scheibe",
-                 "Scheiben", "Zehe", "Zehen", "cm", "tbsp", "tsp", "cup",
+    # "ca. 4 cl Amaretto" → "4 cl Amaretto", "eine Prise Salz" → "1 Prise Salz"
+    text = re.sub(r"^(?:ca\.?|circa|etwa|ungefähr)\s+(?=[\d½¼¾⅓⅔])", "", text, flags=re.I)
+    text = re.sub(r"^(?:ein|eine|einen)\s+(?=(?:Prise|Bund|Handvoll|Stück|Dose|Packung|Päckchen|Tasse|Becher|Glas"
+                  r"|Schuss|Spritzer|Msp|Zweig|Stange|Scheibe|Zehe|Knolle|Kopf)\b)", "1 ", text, flags=re.I)
+    # "7 gehäufte EL Brösel" → "7 EL Brösel (gehäufte)"
+    text = re.sub(r"^([\d½¼¾⅓⅔][\d,./\-]*)\s+(gehäufte?|gestrichene?|knappe?|große?|kleine?)\s+"
+                  r"(EL|TL|Esslöffel|Teelöffel|Tassen?|Dosen?|Becher)\b\s*(.*)$", r"\1 \3 \4 (\2)", text, flags=re.I)
+    # "60 bis 100 g Butter" / "1-2 TL Senf": Spanne als eine Mengenangabe behandeln
+    text = re.sub(r"^(\d+(?:[.,]\d+)?)\s*(?:-|–|bis)\s*(\d+(?:[.,]\d+)?)(?=\s)", r"\1-\2", text)
+    # Lange Einheiten zuerst, sonst passt "g" auf den Anfang von "Gramm"
+    einheiten = ["Gramm", "Milliliter", "Liter", "Esslöffel", "Teelöffel", "Päckchen", "Packungen",
+                 "g", "kg", "ml", "cl", "dl", "l", "EL", "TL", "Prisen", "Prise", "Bund", "Stück",
+                 "Dosen", "Dose", "Packung", "Pkg", "Pck", "Tassen", "Tasse", "Becher", "Scheibe",
+                 "Scheiben", "Zehe", "Zehen", "cm", "Msp", "Zweig", "Zweige", "Stange", "Stangen",
+                 "Handvoll", "Glas", "Schuss", "Spritzer", "Knolle", "Kopf", "tbsp", "tsp", "cup",
                  "oz", "lb", "handful", "bunch", "St", "St.", "Stk", "Stk."]
 
     # Kaufland-Format: "300 g | grüner Spargel" oder "4 | TK-Lachsfilets"
@@ -3191,13 +3213,16 @@ def zutat_parsen(text):
                 return 1.0, "Stück", f"{menge_teil} {name_teil}".strip()
 
     m = re.match(
-        r"^([\d\s\/½¼¾⅓⅔,\.]+)\s*("
+        r"^([\d\s\/½¼¾⅓⅔,\.\-]+)\s*("
         + "|".join(re.escape(e) for e in einheiten)
         + r")\.?\s+(.+)$", text, re.I)
     if m:
-        return menge_parsen(m.group(1)), _einheit_norm(m.group(2)), m.group(3).strip()
+        menge, einheit = menge_parsen(m.group(1)), _einheit_norm(m.group(2))
+        if einheit.lower() in ("cl", "dl"):   # 4 cl → 40 ml (die Auswahl kennt nur ml/l)
+            menge, einheit = round(menge * (10 if einheit.lower() == "cl" else 100), 2), "ml"
+        return menge, einheit, m.group(3).strip()
     # Nur Zahl am Anfang
-    m2 = re.match(r"^([\d½¼¾⅓⅔][\d\s\/,\.]*?)\s+(.+)$", text)
+    m2 = re.match(r"^([\d½¼¾⅓⅔][\d\s\/,\.\-]*?)\s+(.+)$", text)
     if m2:
         return menge_parsen(m2.group(1)), "Stück", m2.group(2).strip()
 

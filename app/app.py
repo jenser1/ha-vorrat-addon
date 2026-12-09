@@ -2,7 +2,7 @@ from flask import Flask, render_template, request, redirect, url_for, flash, g, 
 from flask_sqlalchemy import SQLAlchemy
 from datetime import date, datetime, timedelta
 import os, re, pdfplumber, tempfile, json, requests, sqlite3, threading, time, sys, signal, secrets, hmac
-import ipaddress, socket, unicodedata, math
+import ipaddress, socket, unicodedata, math, shutil
 from functools import lru_cache
 from urllib.parse import urlparse, urljoin
 from bs4 import BeautifulSoup
@@ -1289,6 +1289,56 @@ def koch_ergebnis(token, rezept_id, entnehmen=False):
 
 # ── Routen: Übersicht ──────────────────────────────────────────────────────────
 
+def _gruppen_schluessel(p):
+    """Gleiches Produkt mit anderem MHD liegt als eigene Zeile vor – zusammengehörig sind Name + Einheit."""
+    return ((p.name or "").strip().lower(), p.einheit or "")
+
+def gruppen_summen(produkte):
+    """{Schlüssel: (Zeilen, Gesamtmenge, größte Mindestmenge)} über alle Zeilen desselben Produkts."""
+    gruppen = {}
+    for p in produkte:
+        z, summe, mind = gruppen.get(_gruppen_schluessel(p), (0, 0.0, 0.0))
+        gruppen[_gruppen_schluessel(p)] = (z + 1, summe + (p.menge or 0), max(mind, p.mindestmenge or 0))
+    return gruppen
+
+def unter_mindest_gruppen(produkte):
+    """Produkte unter Mindestmenge – je Produkt (nicht je MHD-Zeile) verglichen, ein Eintrag je Produkt.
+    p.gruppe_menge = Gesamtmenge aller Zeilen."""
+    gruppen, gesehen, ergebnis = gruppen_summen(produkte), set(), []
+    for p in sorted(produkte, key=lambda q: -(q.mindestmenge or 0)):
+        k = _gruppen_schluessel(p)
+        if k in gesehen:
+            continue
+        gesehen.add(k)
+        _, summe, mind = gruppen[k]
+        if summe < mind:
+            p.gruppe_menge = summe
+            ergebnis.append(p)
+    return ergebnis
+
+def produkt_zeile_fuer_mhd(p, mhd):
+    """Neue Zeile desselben Produkts für Packungen mit anderem MHD (Menge 0, wird danach zugebucht)."""
+    neu = Produkt(name=p.name, menge=0, einheit=p.einheit, mindestmenge=0, lagerort=p.lagerort,
+                  kategorie=p.kategorie, mhd=mhd, notiz=p.notiz, barcode=p.barcode, kcal=p.kcal,
+                  eiweiss=p.eiweiss, fett=p.fett, kohlenhydrate=p.kohlenhydrate,
+                  inhalt=p.inhalt, inhalt_einheit=p.inhalt_einheit)
+    db.session.add(neu)
+    db.session.commit()
+    if p.bild:
+        try:
+            ext = p.bild.rsplit(".", 1)[-1]
+            bild = f"produkt_{neu.id}.{ext}"
+            shutil.copyfile(os.path.join(BILDER_DIR, p.bild), os.path.join(BILDER_DIR, bild))
+            neu.bild = bild
+        except OSError:
+            pass  # Bild ist optional
+    with db.engine.connect() as conn:
+        conn.execute(db.text("UPDATE produkt SET gebinde=(SELECT gebinde FROM produkt WHERE id=:alt) WHERE id=:neu"),
+                     {"alt": p.id, "neu": neu.id})
+        conn.commit()
+    db.session.commit()
+    return neu
+
 @app.route("/")
 def index():
     heute = date.today()
@@ -1300,18 +1350,21 @@ def index():
         session["sort"] = sort
     else:
         sort = session.get("sort", "standard")
+    # Zeilen desselben Produkts (anderes MHD) stehen nebeneinander, frühestes MHD zuerst
+    mhd_rang = lambda p: (p.mhd is None, p.mhd or date.max)
     if sort == "name":
-        produkte = sorted(produkte, key=lambda p: (p.menge <= 0, p.name.lower()))
+        produkte = sorted(produkte, key=lambda p: (p.menge <= 0, p.name.lower(), *mhd_rang(p)))
     elif sort == "menge":
         produkte = sorted(produkte, key=lambda p: p.menge)
     elif sort == "mhd":
-        produkte = sorted(produkte, key=lambda p: (p.mhd is None, p.mhd or date.max, p.name.lower()))
+        produkte = sorted(produkte, key=lambda p: (*mhd_rang(p), p.name.lower()))
     else:  # standard: nach Kategorie, Nullbestände ans Ende
-        produkte = sorted(produkte, key=lambda p: (p.menge <= 0, p.kategorie, p.name))
-    
+        produkte = sorted(produkte, key=lambda p: (p.menge <= 0, p.kategorie, p.name, *mhd_rang(p)))
+
     abgelaufen = [p for p in produkte if p.mhd and p.mhd < heute]
     bald_ablaufend = [p for p in produkte if p.mhd and heute <= p.mhd <= in_7_tagen]
-    unter_mindest = [p for p in produkte if p.menge < p.mindestmenge]
+    unter_mindest = unter_mindest_gruppen(produkte)
+    gruppen = gruppen_summen(produkte)  # über alle Zeilen, unabhängig vom Filter
     
     # Kategorien und Lagerorte aus allen Produkten (vor Filter)
     kategorien = sorted(set(p.kategorie for p in produkte))
@@ -1352,6 +1405,9 @@ def index():
     _frost_orte = frost_lagerorte()
     for p in produkte:
         p.mhd_status = mhd_status(p.mhd)
+        p.gruppe_n, summe, mind = gruppen[_gruppen_schluessel(p)]
+        p.gruppe_menge_text = zahl_de(round(summe, 3), 3)
+        p.unter_min = mind > 0 and summe < mind
         p.ist_angebrochen = p.id in _angebrochen_ids
         p.inhalt_text, p.gesamt_text, p.offen_text = produkt_inhalt_infos(
             p, _prozent_map.get(p.id, 100) if p.ist_angebrochen else None)
@@ -1367,6 +1423,30 @@ def index():
     herkunft_filter = request.args.get("herkunft", "")
     if herkunft_filter:
         produkte = [p for p in produkte if getattr(p, "herkunft", "") == herkunft_filter]
+
+    # Eine Zeile je Produkt: Zeilen mit anderem MHD werden unter der mit dem frühesten MHD zusammengefasst
+    nach_produkt = {}
+    for p in produkte:
+        nach_produkt.setdefault(_gruppen_schluessel(p), []).append(p)
+    sichtbar = []
+    for p in produkte:
+        zeilen = nach_produkt.pop(_gruppen_schluessel(p), None)
+        if zeilen is None:
+            continue  # Gruppe schon ausgegeben
+        zeilen.sort(key=lambda q: (q.menge <= 0, q.mhd is None, q.mhd or date.max, q.id))
+        aktiv = [q for q in zeilen if q.menge > 0]
+        zeile = zeilen[0]
+        zeile.gruppe_n = len(aktiv) if len(aktiv) > 1 else 1
+        zeile.zeilen = aktiv
+        zeile.anzeige_menge = sum(q.menge for q in aktiv) if aktiv else zeile.menge
+        if zeile.gruppe_n > 1 and zeile.inhalt_text:
+            ib = einheit_basis(zeile.inhalt_einheit)
+            if ib:
+                zeile.gesamt_text = basis_text(sum(
+                    produkt_bestaende(q, _prozent_map.get(q.id, 100) if q.ist_angebrochen else None).get(ib[0], 0)
+                    for q in aktiv), ib[0])
+        sichtbar.append(zeile)
+    produkte = sichtbar
 
     einkauf_count = Einkaufsliste.query.filter_by(erledigt=False).count()
     alle_listen = EinkaufsListe.query.order_by(EinkaufsListe.erstellt.desc()).all()
@@ -2098,8 +2178,9 @@ def barcode_doppelt_hinweis(p):
     """Warnt, wenn ein anderes Produkt denselben Barcode hat – ein Scan findet nur eins davon."""
     if not p.barcode:
         return
+    # Gleicher Name = weitere Zeile mit anderem MHD, das ist gewollt und wird beim Scan zusammengeführt
     andere = Produkt.query.filter(Produkt.barcode.in_(barcode_varianten(p.barcode)),
-                                  Produkt.id != p.id).first()
+                                  Produkt.id != p.id, Produkt.name != p.name).first()
     if andere:
         flash(f"Hinweis: Den Barcode {p.barcode} hat auch „{andere.name}“ – ein Scan findet nur eins der beiden.",
               "warning")
@@ -2124,11 +2205,18 @@ def api_barcode(code):
     code = re.sub(r"\D", "", code or "")
     if not (6 <= len(code) <= 14):
         return jsonify({"fehler": "Ungültiger Barcode."}), 400
-    vorhanden = Produkt.query.filter(Produkt.barcode.in_(barcode_varianten(code))).first()
-    if vorhanden:
+    treffer = Produkt.query.filter(Produkt.barcode.in_(barcode_varianten(code))).all()
+    if treffer:
+        # Mehrere Zeilen (anderes MHD): die mit dem frühesten MHD zuerst, leere zuletzt
+        treffer.sort(key=lambda p: (p.menge <= 0, p.mhd is None, p.mhd or date.max, p.id))
+        vorhanden = treffer[0]
+        summe = round(sum(p.menge or 0 for p in treffer), 3)
         return jsonify({"code": code, "vorrat": {
             "id": vorhanden.id, "name": vorhanden.name,
-            "menge": vorhanden.menge, "menge_text": zahl_de(vorhanden.menge, 3), "einheit": vorhanden.einheit,
+            "menge": summe, "menge_text": zahl_de(summe, 3), "einheit": vorhanden.einheit,
+            "posten": [{"menge_text": zahl_de(p.menge, 3),
+                        "mhd": p.mhd.strftime("%d.%m.%Y") if p.mhd else "ohne MHD"}
+                       for p in treffer if (p.menge or 0) > 0],
             "zubuchen": scan_zubuchmenge(vorhanden, code),
             "url": url_for("produkt_detail", id=vorhanden.id)}})
     daten, fehler = openfoodfacts_abrufen(code)
@@ -2144,10 +2232,34 @@ def api_barcode_zubuchen(id):
     wert = _zahl_oder_none(request.form.get("menge"))
     if wert is None or not (0 < wert < 1_000_000):  # schließt auch nan/inf aus
         return jsonify({"fehler": "Bitte eine gültige Menge eingeben."}), 400
-    p.menge = round((p.menge or 0) + wert, 3)
+    mhd_text = (request.form.get("mhd") or "").strip()
+    mhd = None
+    if mhd_text:
+        try:
+            mhd = datetime.strptime(mhd_text, "%Y-%m-%d").date()
+        except ValueError:
+            return jsonify({"fehler": "Ungültiges MHD."}), 400
+    ziel, neue_zeile = p, False
+    if mhd:
+        # Gleiches Produkt, anderes MHD → eigene Zeile; gleiches MHD oder leere Zeile → dort zubuchen
+        zeilen = Produkt.query.filter(Produkt.name == p.name, Produkt.einheit == p.einheit).order_by(Produkt.id).all()
+        passend = next((q for q in zeilen if q.mhd == mhd), None)
+        leer = next((q for q in zeilen if (q.menge or 0) <= 0), None)
+        if passend:
+            ziel = passend
+        elif leer:
+            leer.mhd = mhd
+            ziel = leer
+        else:
+            ziel, neue_zeile = produkt_zeile_fuer_mhd(p, mhd), True
+    ziel.menge = round((ziel.menge or 0) + wert, 3)
     db.session.commit()
-    return jsonify({"id": p.id, "name": p.name, "menge": p.menge,
-                    "menge_text": zahl_de(p.menge, 3), "einheit": p.einheit})
+    gesamt = round(sum(q.menge or 0 for q in Produkt.query.filter(
+        Produkt.name == p.name, Produkt.einheit == p.einheit).all()), 3)
+    return jsonify({"id": ziel.id, "name": ziel.name, "menge": ziel.menge,
+                    "menge_text": zahl_de(ziel.menge, 3), "gesamt_text": zahl_de(gesamt, 3),
+                    "einheit": ziel.einheit, "neue_zeile": neue_zeile,
+                    "mhd": ziel.mhd.strftime("%d.%m.%Y") if ziel.mhd else ""})
 
 @app.route("/produkt/<int:id>/off-suche", methods=["POST"])
 def produkt_off_suche(id):
@@ -2269,7 +2381,7 @@ def produkt_umlagern(id):
 @app.route("/einkauf")
 def einkauf():
     listen = EinkaufsListe.query.order_by(EinkaufsListe.erstellt.desc()).all()
-    unter_mindest = Produkt.query.filter(Produkt.menge < Produkt.mindestmenge).all()
+    unter_mindest = unter_mindest_gruppen(Produkt.query.all())
     nicht_zugeordnet = Produkt.query.filter_by(kategorie="Nicht zugeordnet").all()
     einkauf_count = Einkaufsliste.query.filter_by(erledigt=False).count()
     return render_template("einkauf_uebersicht.html",
@@ -2291,7 +2403,7 @@ def einkauf_liste_neu():
 def einkauf_liste(liste_id):
     liste = EinkaufsListe.query.get_or_404(liste_id)
     alle_listen = EinkaufsListe.query.order_by(EinkaufsListe.erstellt.desc()).all()
-    unter_mindest = Produkt.query.filter(Produkt.menge < Produkt.mindestmenge).all()
+    unter_mindest = unter_mindest_gruppen(Produkt.query.all())
     offene = Einkaufsliste.query.filter_by(liste_id=liste_id, erledigt=False).order_by(Einkaufsliste.position, Einkaufsliste.hinzugefuegt).all()
     erledigte = Einkaufsliste.query.filter_by(liste_id=liste_id, erledigt=True).all()
     gesamtpreis = sum(i.gesamtpreis or 0 for i in offene + erledigte)
@@ -2331,12 +2443,12 @@ def einkauf_hinzufuegen(liste_id):
 
 @app.route("/einkauf/liste/<int:liste_id>/auto", methods=["POST"])
 def einkauf_auto(liste_id):
-    unter_mindest = Produkt.query.filter(Produkt.menge < Produkt.mindestmenge).all()
+    unter_mindest = unter_mindest_gruppen(Produkt.query.all())
     hinzugefuegt = 0
     for p in unter_mindest:
         existiert = Einkaufsliste.query.filter_by(liste_id=liste_id, name=p.name, erledigt=False).first()
         if not existiert:
-            fehlend = p.mindestmenge - p.menge
+            fehlend = p.mindestmenge - p.gruppe_menge
             e = Einkaufsliste(liste_id=liste_id, name=p.name, menge=fehlend, einheit=p.einheit)
             db.session.add(e)
             hinzugefuegt += 1
@@ -4400,7 +4512,7 @@ def ha_sensoren_aktualisieren():
                     # Kritisch (≤3 Tage)
                     kritisch = [p for p in alle if p.mhd and heute <= p.mhd <= in_3_tagen]
                     # Unter Mindestmenge
-                    unter_min = [p for p in alle if p.menge < p.mindestmenge]
+                    unter_min = unter_mindest_gruppen(alle)
 
                     # Einkaufsliste (offene Artikel)
                     einkauf_offen = Einkaufsliste.query.filter_by(erledigt=False).count()
@@ -4451,7 +4563,7 @@ def ha_sensoren_aktualisieren():
                         "unit_of_measurement": "Produkte",
                         "state_class": "measurement",
                         "icon": "mdi:package-down",
-                        "produkte": [{"name": p.name, "menge": p.menge, "mindestmenge": p.mindestmenge, "einheit": p.einheit} for p in unter_min[:10]]
+                        "produkte": [{"name": p.name, "menge": p.gruppe_menge, "mindestmenge": p.mindestmenge, "einheit": p.einheit} for p in unter_min[:10]]
                     })
 
                     # Sensor: Gesamt Produkte

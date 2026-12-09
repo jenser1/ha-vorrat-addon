@@ -321,7 +321,21 @@
         box.style.display = '';
         box.innerHTML = '';
         var info = document.createElement('div');
-        info.textContent = '✔ Schon im Vorrat: ' + d.vorrat.name + ' (' + d.vorrat.menge_text + ' ' + d.vorrat.einheit + ')';
+        info.textContent = '✔ Schon im Vorrat: ' + d.vorrat.name + ' (' + d.vorrat.menge_text + ' ' + d.vorrat.einheit + ' gesamt)';
+        // Mehrere MHD-Zeilen: jede mit ihrer Menge anzeigen
+        var posten = (d.vorrat.posten || []);
+        var postenInfo = null;
+        if (posten.length > 1 || (posten.length === 1 && posten[0].mhd !== 'ohne MHD')) {
+          postenInfo = document.createElement('div');
+          postenInfo.style.cssText = 'font-size:0.82rem; color:var(--muted); margin-top:2px;';
+          postenInfo.textContent = posten.map(function (x) { return x.menge_text + ' × MHD ' + x.mhd; }).join(' · ');
+        }
+        var mhdZeile = document.createElement('label');
+        mhdZeile.style.cssText = 'display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:6px; font-size:0.85rem;';
+        mhdZeile.appendChild(document.createTextNode('MHD der neuen Packung (leer = ohne Angabe): '));
+        var mhdFeld = document.createElement('input');
+        mhdFeld.type = 'date'; mhdFeld.id = 'scan-zubuchen-mhd'; mhdFeld.style.cssText = 'flex:none;';
+        mhdZeile.appendChild(mhdFeld);
         // Menge vorbelegt (Packung = 1, g/ml = Packungsgröße), bleibt aber änderbar
         var zeile = document.createElement('div');
         zeile.style.cssText = 'display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:6px;';
@@ -343,12 +357,15 @@
             var rr = await fetch(ZUBUCHEN_URL.replace(/\/0\/zubuchen$/, '/' + d.vorrat.id + '/zubuchen'), {
               method: 'POST',
               headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-Token': timerCsrf() },
-              body: 'menge=' + encodeURIComponent(wert) });
+              body: 'menge=' + encodeURIComponent(wert) + '&mhd=' + encodeURIComponent(mhdFeld.value) });
             var j = await antwortLesen(rr);
             if (!rr.ok) throw new Error(j.fehler || 'Fehler');
             status('');
-            info.textContent = '✔ ' + j.name + ': jetzt ' + j.menge_text + ' ' + j.einheit;
-            zeile.remove();
+            info.textContent = '✔ ' + j.name + ': ' + (j.neue_zeile ? 'neue Zeile mit MHD ' + j.mhd + ' angelegt, ' : '')
+              + (j.mhd ? 'MHD ' + j.mhd + ' jetzt ' : 'jetzt ') + j.menge_text + ' ' + j.einheit
+              + ' (gesamt ' + j.gesamt_text + ' ' + j.einheit + ')';
+            zeile.remove(); mhdZeile.remove();
+            if (postenInfo) postenInfo.remove();
             $('scan-code').value = ''; zuletzt = '';
           } catch (e) {
             status('Zubuchen fehlgeschlagen: ' + (e && e.message ? e.message : e), true);
@@ -358,7 +375,9 @@
         var link = document.createElement('a');
         link.href = d.vorrat.url; link.textContent = 'Produkt öffnen';
         zeile.appendChild(mengeFeld); zeile.appendChild(einheit); zeile.appendChild(plus);
-        box.appendChild(info); box.appendChild(zeile); box.appendChild(link);
+        box.appendChild(info);
+        if (postenInfo) box.appendChild(postenInfo);
+        box.appendChild(mhdZeile); box.appendChild(zeile); box.appendChild(link);
         return;
       }
 

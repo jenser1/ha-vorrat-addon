@@ -404,9 +404,25 @@ def pdf_spalten_extrahieren(seite, woerter=None, text=None):
 
     return woerter_zu_text(links_woerter), woerter_zu_text(rechts_woerter)
 
+# Eindeutige Überschriften; die übrigen Stichwörter ("und so", "method", …) zählen nur als knappe Zeile
+_PDF_KERN_UEBERSCHRIFT = ("zutaten", "ingredients", "zubereitung", "anleitung", "zubereiten",
+                          "preparation", "instructions", "so wird")
+
 def _pdf_ist_ueberschrift(zl, keys):
-    """Abschnitts-Überschrift: Zeile beginnt mit dem Stichwort und ist kurz (nicht "… am Vortag zubereiten.")."""
-    return len(zl) <= 40 and not zl.startswith("zubereitungszeit") and any(zl.startswith(k) for k in keys)
+    """Abschnitts-Überschrift: Zeile beginnt mit dem Stichwort als ganzem Wort und ist kurz
+    (nicht "… am Vortag zubereiten.", nicht "Und so viel Petersilie, wie man mag")."""
+    if len(zl) > 40:
+        return False
+    for k in keys:
+        if re.match(rf"{re.escape(k)}(?![\w-])", zl):
+            return (k in _PDF_KERN_UEBERSCHRIFT
+                    or (len(zl.split()) <= 4 and not re.search(r"[\d,]", zl)))
+    return False
+
+def _pdf_ist_fliesstext(z):
+    """Satz aus dem Artikel rund ums Rezept statt einer Zutat ("Olivenöl zum Braten und für die Form" bleibt)."""
+    w = len(z.split())
+    return w > 10 or (w > 5 and z[-1] in ".?!:") or (w > 2 and z[-1] in ".?!" and not re.search(r"\d", z))
 
 def _pdf_ist_fortsetzung(z, vorige):
     """Umbruch einer Zutat: "2 Zucchini, grob" + "gewürfelt", "1 EL Tomatenmark" + "3-fach konzentriert",
@@ -433,7 +449,7 @@ def _pdf_abschnitt_aus_text(text):
         elif roh and modus == "zutaten":
             # Aufzählung weg; Gruppenüberschriften ("Für die Fülle") und Fließtext sind keine Zutat
             z = bullet_weg(roh)
-            if not z or re.match(r"^für (den|die|das)\b[^\d]*:?$", z, re.I) or not sieht_wie_zutat_aus(z):
+            if not z or re.match(r"^für (den|die|das)\b[^\d]*:?$", z, re.I) or _pdf_ist_fliesstext(z):
                 continue
             if zutaten_z and _pdf_ist_fortsetzung(z, zutaten_z[-1]):
                 zutaten_z[-1] += " " + z
@@ -441,8 +457,9 @@ def _pdf_abschnitt_aus_text(text):
                 zutaten_z.append(z)
         elif roh and modus == "anleitung":
             # Zutaten-Kurzliste je Schritt ("• 1,5 kg Grünkohl • 400 ml Brühe") gehört nicht in den Text
-            if roh.startswith("•") or " • " in roh:
+            if " • " in roh or re.match(r"^•\s*[\d½¼¾⅓⅔]", roh):
                 continue
+            roh = re.sub(r"^[•●▪◦]\s*", "", roh)  # Schritt als Aufzählung: nur das Zeichen weg
             # Schrittnummer aus der Randspalte, die ans Zeilenende gerutscht ist ("… beim 1")
             anleitung_z.append(re.sub(r"\s\d$", "", roh) if len(roh.split()) >= 4 else roh)
     return zutaten_z, anleitung_z
@@ -452,8 +469,9 @@ def _pdf_erste_titelzeile(*texte):
     for text in texte:
         for z in text.splitlines():
             z = z.strip()
+            # Nur Seitenkopf-Zeilen ausschließen; " - Rezept | Seite" entfernt die Titelbereinigung
             if (z and len(z) < 100 and not re.match(r"^\d+$", z) and "http" not in z and "/" not in z
-                    and not _PDF_MUELL.search(z)):
+                    and not re.search(r"^\d+ von \d+|\d{2}\.\d{2}\.\d{4}|www\.", z)):
                 return z
     return ""
 
@@ -3004,7 +3022,7 @@ def rezept_pdf_import():
     abschnitte = {}
     if request.method == "POST":
         pdf = request.files.get("pdf")
-        if pdf and pdf.filename.endswith(".pdf"):
+        if pdf and pdf.filename.lower().endswith(".pdf"):
             with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
                 pdf.save(tmp.name)
                 try:
@@ -3158,7 +3176,7 @@ _IMPORT_EINHEITEN = ["Gramm", "Milliliter", "Liter", "Esslöffel", "Teelöffel",
                      "oz", "lb", "handful", "bunch", "St", "St.", "Stk", "Stk."]
 # Längste zuerst, sonst passt "g" auf den Anfang von "Gramm"
 EINHEIT_RE = "|".join(re.escape(e) for e in sorted(_IMPORT_EINHEITEN, key=len, reverse=True))
-_DROPDOWN_BASIS = {("g", 1.0): "g", ("g", 1000.0): "kg", ("ml", 1.0): "ml", ("ml", 1000.0): "l",
+_AUSWAHL_BASIS = {("g", 1.0): "g", ("g", 1000.0): "kg", ("ml", 1.0): "ml", ("ml", 1000.0): "l",
                    ("stück", 1.0): "Stück"}
 
 def _einheit_norm(e):
@@ -3169,7 +3187,7 @@ def _einheit_norm(e):
     dropdown = {x.lower(): x for x in EINHEITEN}
     if schluessel in dropdown:
         return dropdown[schluessel]
-    basis = _DROPDOWN_BASIS.get(einheit_basis(e))
+    basis = _AUSWAHL_BASIS.get(einheit_basis(e))
     if basis:
         return basis
     return {"prisen": "Prise", "tassen": "Tasse"}.get(schluessel, e)

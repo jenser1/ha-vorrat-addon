@@ -49,6 +49,113 @@
     </form>
   </div>
 
+  <!-- Fotos per KI (Home Assistant AI Task) – nur sichtbar, wenn HA einen passenden KI-Dienst hat -->
+  {% if ki_dienste %}
+  <div class="card" id="foto-import">
+    <div class="card-title" style="margin-bottom: 6px;">📷 Rezept aus Fotos</div>
+    <p style="color: var(--muted); font-size: 0.85rem; margin-bottom: 12px;">
+      Kochbuchseite, handgeschriebener Zettel oder Screenshot – neu fotografieren oder aus der Galerie wählen.
+      Ein Rezept über mehrere Seiten: bis zu {{ foto_max }} Fotos in der richtigen Reihenfolge.
+    </p>
+    <form method="post" action="{{ url_for('rezept_foto_import') }}" enctype="multipart/form-data" id="foto-form">
+      <input type="file" name="fotos" id="foto-daten" multiple hidden>
+      <input type="file" id="foto-kamera" accept="image/*" capture="environment" hidden>
+      <input type="file" id="foto-galerie" accept="image/*" multiple hidden>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" class="btn btn-ghost" onclick="document.getElementById('foto-kamera').click()">📸 Foto aufnehmen</button>
+        <button type="button" class="btn btn-ghost" onclick="document.getElementById('foto-galerie').click()">🖼️ Aus Galerie wählen</button>
+      </div>
+      <div id="foto-liste" style="display:flex; flex-direction:column; gap:8px; margin-top:12px;"></div>
+      <div id="foto-meldung" style="color:var(--danger, #dc2626); font-size:0.82rem; margin-top:8px;"></div>
+      <p style="color: var(--muted); font-size: 0.78rem; margin-top: 10px;">
+        🔒 Die Fotos gehen zur Texterkennung an den KI-Dienst, der in Home Assistant eingerichtet ist –
+        je nach Dienst also auch in die Cloud. Danach werden sie sofort wieder gelöscht.
+      </p>
+      <button type="submit" class="btn btn-primary" id="foto-senden" style="margin-top:6px;" disabled>🤖 Fotos auswerten</button>
+    </form>
+  </div>
+  <script>
+  (function () {
+    const MAX = {{ foto_max }}, KANTE = 2000, QUALI = 0.85, GESAMT_MAX = 9.5 * 1024 * 1024;
+    const liste = [];  // {blob, url}
+    const $ = id => document.getElementById(id);
+    const meldung = t => { $('foto-meldung').textContent = t || ''; };
+
+    function verkleinern(datei) {
+      return new Promise((ok, fehler) => {
+        const url = URL.createObjectURL(datei), img = new Image();
+        img.onload = () => {
+          const f = Math.min(1, KANTE / Math.max(img.naturalWidth, img.naturalHeight));
+          const c = document.createElement('canvas');
+          c.width = Math.round(img.naturalWidth * f); c.height = Math.round(img.naturalHeight * f);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          URL.revokeObjectURL(url);
+          c.toBlob(b => b ? ok(b) : fehler(), 'image/jpeg', QUALI);
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); fehler(); };
+        img.src = url;
+      });
+    }
+
+    async function hinzufuegen(dateien) {
+      meldung('');
+      for (const d of dateien) {
+        if (liste.length >= MAX) { meldung('Höchstens ' + MAX + ' Fotos pro Rezept.'); break; }
+        try {
+          const blob = await verkleinern(d);
+          liste.push({ blob, url: URL.createObjectURL(blob) });
+        } catch (e) {
+          meldung('„' + d.name + '“ lässt sich nicht lesen – bitte als JPEG oder PNG speichern.');
+        }
+      }
+      zeichnen();
+    }
+
+    function zeichnen() {
+      const box = $('foto-liste'); box.innerHTML = '';
+      liste.forEach((f, i) => {
+        const z = document.createElement('div');
+        z.style.cssText = 'display:flex; gap:10px; align-items:center;';
+        z.innerHTML = '<strong style="width:1.6em;">' + (i + 1) + '.</strong>'
+          + '<img src="' + f.url + '" alt="" style="width:64px; height:64px; object-fit:cover; border-radius:8px;">'
+          + '<span style="flex:1; color:var(--muted); font-size:0.8rem;">Seite ' + (i + 1) + '</span>';
+        [['↑', i - 1, 'Nach oben'], ['↓', i + 1, 'Nach unten']].forEach(([zeichen, ziel, titel]) => {
+          const b = document.createElement('button');
+          b.type = 'button'; b.className = 'btn btn-ghost'; b.textContent = zeichen; b.title = titel;
+          b.disabled = ziel < 0 || ziel >= liste.length;
+          b.onclick = () => { [liste[i], liste[ziel]] = [liste[ziel], liste[i]]; zeichnen(); };
+          z.appendChild(b);
+        });
+        const x = document.createElement('button');
+        x.type = 'button'; x.className = 'btn btn-ghost'; x.textContent = '✕'; x.title = 'Entfernen';
+        x.onclick = () => { URL.revokeObjectURL(f.url); liste.splice(i, 1); zeichnen(); };
+        z.appendChild(x);
+        box.appendChild(z);
+      });
+      $('foto-senden').disabled = liste.length === 0;
+    }
+
+    ['foto-kamera', 'foto-galerie'].forEach(id => $(id).addEventListener('change', e => {
+      hinzufuegen(Array.from(e.target.files)); e.target.value = '';
+    }));
+
+    $('foto-form').addEventListener('submit', e => {
+      const gesamt = liste.reduce((s, f) => s + f.blob.size, 0);
+      if (!liste.length) { e.preventDefault(); return; }
+      if (gesamt > GESAMT_MAX) { e.preventDefault(); meldung('Die Fotos sind zusammen zu groß – bitte weniger Fotos.'); return; }
+      try {
+        const dt = new DataTransfer();
+        liste.forEach((f, i) => dt.items.add(new File([f.blob], 'seite' + (i + 1) + '.jpg', { type: 'image/jpeg' })));
+        $('foto-daten').files = dt.files;
+      } catch (err) {
+        e.preventDefault(); meldung('Dieser Browser kann die Fotos nicht übergeben – bitte einen aktuellen Browser verwenden.'); return;
+      }
+      const b = $('foto-senden'); b.disabled = true; b.textContent = '⏳ KI liest das Rezept … (kann bis zu einer Minute dauern)';
+    });
+  })();
+  </script>
+  {% endif %}
+
   {% if ergebnis %}
 
   {% if ergebnis._hinweis %}
@@ -57,6 +164,8 @@
   </div>
   {% elif ergebnis.quelle in ['schema.org', 'lidl+schema', 'kaufland+schema'] %}
   <div class="alert alert-success">✅ Rezept automatisch erkannt – bitte prüfen und speichern.</div>
+  {% elif ergebnis.quelle == 'foto' and (ergebnis.zutaten or ergebnis.anleitung) %}
+  <div class="alert alert-success">📷 Von der KI aus den Fotos gelesen – bitte genau prüfen (Mengen!), korrigieren und speichern.</div>
   {% elif ergebnis.quelle == 'text' %}
   <div class="alert alert-success">📋 Aus Text erkannt – bitte prüfen, korrigieren und speichern.</div>
   {% elif ergebnis.quelle == 'lidl' %}

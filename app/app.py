@@ -1290,8 +1290,25 @@ def koch_ergebnis(token, rezept_id, entnehmen=False):
 # ── Routen: Übersicht ──────────────────────────────────────────────────────────
 
 def _gruppen_schluessel(p):
-    """Gleiches Produkt mit anderem MHD liegt als eigene Zeile vor – zusammengehörig sind Name + Einheit."""
+    """Gleiches Produkt mit anderem MHD liegt als eigene Zeile vor – zusammengehörig sind Name + Einheit
+    (für Mindestmenge und Gesamtmenge, über alle Lagerorte)."""
     return ((p.name or "").strip().lower(), p.einheit or "")
+
+def _zeilen_schluessel(p):
+    """Zeilen, die die Übersicht zu einer zusammenfasst: gleiches Produkt am selben Lagerort mit gleicher
+    Konservierung. Teilmengen an einem anderen Lagerort (Umlagern) und Eingefrorenes/Eingekochtes
+    bleiben eigene Zeilen wie bisher. Braucht p.ist_eingefroren / p.ist_eingekocht (index())."""
+    return _gruppen_schluessel(p) + ((p.lagerort or "").strip(), bool(getattr(p, "ist_eingefroren", False)),
+                                     bool(getattr(p, "ist_eingekocht", False)))
+
+def konserv_art():
+    """{id: 'eingefroren' | 'eingekocht'} der markierten Produkte (die Spalten gibt es nur per Raw-SQL)."""
+    try:
+        with db.engine.connect() as conn:
+            rows = conn.execute(db.text("SELECT id, eingefroren, eingekocht FROM produkt")).fetchall()
+    except Exception:
+        return {}
+    return {r[0]: ("eingekocht" if r[2] else "eingefroren") for r in rows if r[1] or r[2]}
 
 def gruppen_summen(produkte):
     """{Schlüssel: (Zeilen, Gesamtmenge, größte Mindestmenge)} über alle Zeilen desselben Produkts."""
@@ -1424,13 +1441,14 @@ def index():
     if herkunft_filter:
         produkte = [p for p in produkte if getattr(p, "herkunft", "") == herkunft_filter]
 
-    # Eine Zeile je Produkt: Zeilen mit anderem MHD werden unter der mit dem frühesten MHD zusammengefasst
+    # Eine Zeile je Produkt und Lagerort: Zeilen mit anderem MHD werden unter der mit dem frühesten MHD
+    # zusammengefasst (andere Lagerorte und Eingefrorenes/Eingekochtes bleiben eigene Zeilen)
     nach_produkt = {}
     for p in produkte:
-        nach_produkt.setdefault(_gruppen_schluessel(p), []).append(p)
+        nach_produkt.setdefault(_zeilen_schluessel(p), []).append(p)
     sichtbar = []
     for p in produkte:
-        zeilen = nach_produkt.pop(_gruppen_schluessel(p), None)
+        zeilen = nach_produkt.pop(_zeilen_schluessel(p), None)
         if zeilen is None:
             continue  # Gruppe schon ausgegeben
         zeilen.sort(key=lambda q: (q.menge <= 0, q.mhd is None, q.mhd or date.max, q.id))
@@ -2207,9 +2225,13 @@ def api_barcode(code):
         return jsonify({"fehler": "Ungültiger Barcode."}), 400
     treffer = Produkt.query.filter(Produkt.barcode.in_(barcode_varianten(code))).all()
     if treffer:
-        # Mehrere Zeilen (anderes MHD): die mit dem frühesten MHD zuerst, leere zuletzt
-        treffer.sort(key=lambda p: (p.menge <= 0, p.mhd is None, p.mhd or date.max, p.id))
+        # Mehrere Zeilen (anderes MHD): die mit dem frühesten MHD zuerst, leere zuletzt; Eingefrorenes und
+        # Eingekochtes nur, wenn es nichts anderes gibt (eine frisch gekaufte Packung ist beides nicht)
+        konserviert = konserv_art()
+        treffer.sort(key=lambda p: (p.menge <= 0, p.id in konserviert, p.mhd is None, p.mhd or date.max, p.id))
         vorhanden = treffer[0]
+        # Summe nur über dasselbe Produkt – ein anderes Produkt mit demselben Barcode zählt nicht mit
+        treffer = [p for p in treffer if _gruppen_schluessel(p) == _gruppen_schluessel(vorhanden)]
         summe = round(sum(p.menge or 0 for p in treffer), 3)
         return jsonify({"code": code, "vorrat": {
             "id": vorhanden.id, "name": vorhanden.name,
@@ -2241,8 +2263,14 @@ def api_barcode_zubuchen(id):
             return jsonify({"fehler": "Ungültiges MHD."}), 400
     ziel, neue_zeile = p, False
     if mhd:
-        # Gleiches Produkt, anderes MHD → eigene Zeile; gleiches MHD oder leere Zeile → dort zubuchen
-        zeilen = Produkt.query.filter(Produkt.name == p.name, Produkt.einheit == p.einheit).order_by(Produkt.id).all()
+        # Gleiches Produkt, anderes MHD → eigene Zeile; gleiches MHD oder leere Zeile → dort zubuchen.
+        # Nur Zeilen am selben Lagerort mit gleicher Konservierung: eine leere Zeile in der Gefriertruhe
+        # oder im Keller darf die frisch gekaufte Packung nicht aufnehmen.
+        konserviert = konserv_art()
+        zeilen = [q for q in Produkt.query.filter(Produkt.name == p.name, Produkt.einheit == p.einheit)
+                  .order_by(Produkt.id).all()
+                  if (q.lagerort or "").strip() == (p.lagerort or "").strip()
+                  and konserviert.get(q.id) == konserviert.get(p.id)]
         passend = next((q for q in zeilen if q.mhd == mhd), None)
         leer = next((q for q in zeilen if (q.menge or 0) <= 0), None)
         if passend:

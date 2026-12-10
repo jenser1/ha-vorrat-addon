@@ -295,7 +295,7 @@
               {# Mehrere MHD: je Packungsgruppe ein Badge, Klick öffnet die zugehörige Zeile #}
               {% for z in p.zeilen %}
               <a class="mhd-badge mhd-{{ z.mhd_status }}" href="{{ url_for('produkt_detail', id=z.id) }}"
-                 title="Diese Diese Zeile öffnen" style="text-decoration:none;">
+                 title="Diese Zeile öffnen" style="text-decoration:none;">
                 {{ z.menge|int if z.menge == z.menge|int else z.menge }} × {{ z.mhd.strftime('%d.%m.%Y') if z.mhd else 'ohne MHD' }}</a>
               {% endfor %}
             {% elif p.mhd %}

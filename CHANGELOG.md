@@ -4,7 +4,8 @@
 
 ### 🎨 Lesbarkeit im Erscheinungsbild „Wie Home Assistant“
 - Statistik-Kacheln, Mengen-Knöpfe und Infofelder nutzen jetzt die Farben des aktiven Themes statt fester weißer Flächen (behebt das auch im Dunkel-Modus)
-- Die App prüft den Kontrast des HA-Themes und korrigiert nur Farben, die sonst nicht lesbar wären – auch bei halbtransparenten oder unvollständigen Themes
+- Die App prüft den Kontrast des HA-Themes und korrigiert nur Farben, die sonst nicht lesbar wären – auch bei halbtransparenten oder unvollständigen Themes. Blau, Rot und Grün des HA-Standard-Themes bleiben unverändert
+- Platzhalter in Eingabefeldern sind auch auf farbigen Themes zu sehen
 - Die Dialoge „Einkaufsliste“ und „Umlagern“ nutzen die Theme-Farbe und haben bei durchscheinenden Themes eine feste Fläche
 
 ## 2.0.0

@@ -458,6 +458,7 @@
     body[data-skin="ha"][data-theme="dark"] { color-scheme: dark; }
     body[data-skin="ha"][data-theme="light"] { color-scheme: light; }
     body[data-skin="ha"] option { background: var(--flaeche); color: var(--text); }
+    body[data-skin="ha"] ::placeholder { color: var(--muted); opacity: 0.8; }   /* Browser-Grau ist auf bunten Themes unsichtbar */
     body[data-skin="ha"] .card, body[data-skin="ha"] .stat {
       border: var(--ha-rand-breite, 0) solid var(--ha-rand-farbe, var(--border));
     }
@@ -607,6 +608,7 @@
   }
   function css(f) { return 'rgb(' + Math.round(f[0]) + ',' + Math.round(f[1]) + ',' + Math.round(f[2]) + ')'; }
   var WEISS = [255, 255, 255, 1], DUNKEL = [17, 24, 39, 1];
+  var MIN_AKZENT = 3;   // WCAG-Grenze für Bedienelemente und große Schrift; für Text gilt 4,5
   function textFarbe(flaeche) { return kontrast(WEISS, flaeche) >= kontrast(DUNKEL, flaeche) ? WEISS : DUNKEL; }
   function setzen(name, wert) {
     b.style.setProperty(name, wert);
@@ -639,18 +641,25 @@
     var eingabe = aktuell('--input-bg');
     if (eingabe && kontrast(text, ueber(eingabe, karte)) < 4.5) { setzen('--input-bg', css(karte)); }
 
+    // Akzentfarben erst unter 3:1 ändern (nur gegen die Karte gemessen): Das Standard-Theme von HA liegt bei
+    // Blau und Grün knapp darüber und soll hier genauso aussehen wie in HA. Bei durchscheinenden Karten ist
+    // der echte Hintergrund (Bild, Verlauf) unbekannt, darum dort mit Reserve wie bei Text.
+    var durchscheinend = kartenRoh[3] < 0.95;
+    function akzentLesbar(f) {
+      return durchscheinend ? minKontrast(f) >= 4.5 : kontrast(f, karte) >= MIN_AKZENT;
+    }
     [['--primary', '--auf-primary'], ['--danger', '--auf-danger'], ['--warning', ''], ['--success', '--auf-success'], ['--frost', '']].forEach(function (z) {
       var f = aktuell(z[0]);
       if (!f) { return; }
       f = ueber(f, karte);
-      // Diese Farben dienen auch als Schriftfarbe (Preise, Warnungen, Links)
-      if (minKontrast(f) < 4.5) {
-        var a = 0.9;
-        while (a > 0 && minKontrast(mischen(f, text, a)) < 4.5) { a -= 0.05; }
+      if (!akzentLesbar(f)) {
+        var a = 0.95;
+        while (a > 0 && !akzentLesbar(mischen(f, text, a))) { a -= 0.05; }
         f = mischen(f, text, Math.max(a, 0));
         setzen(z[0], css(f));
       }
-      if (z[1]) { setzen(z[1], css(textFarbe(f))); }
+      // Schrift auf farbigen Knöpfen: weiß wie in HA, dunkel nur, wenn Weiß nicht lesbar wäre
+      if (z[1]) { setzen(z[1], css(kontrast(WEISS, f) >= MIN_AKZENT ? WEISS : textFarbe(f))); }
     });
 
     [['--sidebar-bg', '--sidebar-text'], ['--topbar-bg', '--topbar-text']].forEach(function (z) {
@@ -662,8 +671,9 @@
     var primaer = aktuell('--primary');
     var primaerAufSeite = primaer ? ueber(primaer, seite) : null;
     var aktivFlaeche = primaer ? mischen(primaerAufSeite, seite, 0.22) : seite;
-    setzen('--nav-aktiv', primaer && kontrast(primaerAufSeite, aktivFlaeche) >= 4.5
-      ? 'var(--primary)' : 'var(--sidebar-text)');
+    var aktivLesbar = primaer && (durchscheinend
+      ? kontrast(primaerAufSeite, aktivFlaeche) >= 4.5 : kontrast(primaerAufSeite, seite) >= MIN_AKZENT);
+    setzen('--nav-aktiv', aktivLesbar ? 'var(--primary)' : 'var(--sidebar-text)');
     var seitenText = aktuell('--sidebar-text');
     if (seitenText && kontrast(ueber(seitenText, seite), aktivFlaeche) < 4.5) {
       setzen('--sidebar-text', css(textFarbe(aktivFlaeche)));

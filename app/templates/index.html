@@ -319,7 +319,7 @@
           <td class="td-aktionen">
             <!-- Zur Einkaufsliste hinzufügen -->
             <button class="btn btn-ghost btn-sm" title="Zur Einkaufsliste"
-                    onclick='einkaufModal({{ p.name | tojson }}, {{ p.einheit | tojson }}, {{ p.gebinde_wert or 0 }})'>🛒</button>
+                    onclick='einkaufModal({{ p.name | tojson }}, {{ p.einheit | tojson }}, {{ p.gebinde_wert or 0 }}, {{ p.id }})'>🛒</button>
             {# Bei mehreren MHD wirken Umlagern, „A“ und Löschen auf die Zeile mit dem frühesten MHD (wie − und +) #}
             <!-- Umlagern -->
             <button class="btn btn-ghost btn-sm" title="Umlagern"
@@ -364,6 +364,7 @@
     <form id="einkauf-form" method="post" action="">
       <input type="hidden" name="name" id="m-name">
       <input type="hidden" name="einheit" id="m-einheit">
+      <input type="hidden" name="produkt_id" id="m-produkt-id">
 
       <div style="margin-bottom:12px;">
         <label style="font-size:0.82rem; font-weight:600;">Liste</label>
@@ -499,7 +500,7 @@ function submitModal() {
   document.getElementById('einkauf-form').submit();
 }
 
-function einkaufModal(name, einheit, gebinde) {
+function einkaufModal(name, einheit, gebinde, produktId) {
   var liste = document.getElementById('m-liste');
   if (!liste || liste.options.length === 0) {
     alert('Bitte zuerst eine Einkaufsliste erstellen!');
@@ -509,6 +510,7 @@ function einkaufModal(name, einheit, gebinde) {
 
   document.getElementById('m-name').value = name;
   document.getElementById('m-einheit').value = einheit;
+  document.getElementById('m-produkt-id').value = produktId || '';
   document.getElementById('m-menge').value = 1;
   setFormAction(liste.value);
 

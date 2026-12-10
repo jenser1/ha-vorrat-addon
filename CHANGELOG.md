@@ -8,6 +8,18 @@
 - In der Übersicht steht ein Produkt mit mehreren MHD am selben Lagerort in **einer** Zeile (Teilmengen an einem anderen Lagerort sowie Eingefrorenes und Eingekochtes bleiben eigene Zeilen): Gesamtmenge, darunter je MHD ein Badge wie „2 × 20.10.2027“ (frühestes zuerst). „−“, „+“, Umlagern, „angebrochen“ und Löschen wirken auf die Packung mit dem frühesten MHD (die Löschen-Nachfrage nennt das MHD); ein Klick auf ein Badge öffnet die einzelne Zeile zum Bearbeiten
 - Die Mindestmenge gilt je Produkt über alle Zeilen, nicht je MHD-Zeile; Einkaufsliste („Auto“) und Sensor `unter_mindestmenge` nutzen die Gesamtmenge
 - Der Hinweis „Barcode doppelt“ erscheint nur noch, wenn ein Produkt mit anderem Namen denselben Barcode hat
+### 📄 Rezept-Import
+- PDF-Import: Zutaten werden wie beim Web-Import in **Menge, Einheit und Name** zerlegt („500 g Schafskäse“ → 500 · g · Schafskäse) statt alle als „1 Stück“
+- Zutaten-Erkennung (PDF, Web, Text): Kommazahlen („1,5 kg“), Spannen („60 bis 100 g“ → 100 g), „ca.“, „eine Prise“, ausgeschriebene Einheiten (Gramm, Milliliter, Teelöffel, Päckchen …), cl/dl in ml und „gehäufte EL“
+- Einheiten außerhalb der Auswahl (z. B. Bund, Zehe) bleiben beim Import und beim späteren Bearbeiten des Rezepts erhalten statt auf „Stück“ zu springen
+- Rezept bearbeiten: Mengen wie 0,25 oder 0,33 lassen sich speichern (vorher nur Schritte von 0,1)
+
+### 🐛 Fehlerbehebungen
+- PDF-Import: PDFs ohne Zeichenbreiten (z. B. aus Koch-Apps, erzeugt mit dart_pdf) lieferten Buchstabensalat – solche Seiten liest die App jetzt über pdfium
+- PDF-Import: Zweispaltige Rezepte werden an der echten Lücke zwischen den Spalten getrennt statt immer in der Seitenmitte; umbrochene Zutaten („2 Zucchini, grob“ + „gewürfelt“) werden wieder zu einer Zeile
+- PDF-Import: Ausgedruckte Rezeptseiten (z. B. Chefkoch, REWE, LECKER, kochbar, gutekueche im Browser als PDF gespeichert) – Titel aus der größten Schrift (auch zweizeilig), Kopf- und Fußzeilen jeder Seite, Zeitangaben, Symbole, Tipps, Nährwerte, Bildunterschriften und Seiten-Fußbereiche landen nicht mehr in Zutaten oder Anleitung
+- PDF-Import: Einspaltiger Fließtext wird nicht mehr in der Seitenmitte zerschnitten, doppelt gedruckte Zeichen („11..“ statt „1.“) werden entfernt, Aufzählungszeichen und Gruppenüberschriften („Für die Fülle“) fallen aus den Zutaten, „Mehl 300 Gramm“ wird zu „300 Gramm Mehl“
+- PDF-Import: Zubereitungsschritte mit „•“ gehen nicht verloren, Zutaten ohne Menge wie „Olivenöl zum Braten und für die Form“ bleiben in der Liste, Wörter wie „und so“ in einer Zutat beenden die Zutatenliste nicht mehr, Titel wie „Name - Rezept | Supermarkt“ werden erkannt, und Dateien mit der Endung „.PDF“ werden angenommen
 
 ## 2.0.0
 

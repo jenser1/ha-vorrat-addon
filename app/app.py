@@ -230,7 +230,7 @@ _PDF_MUELL = re.compile(
     r"kcal|kJ|Eiweiß|Kohlenhydrate|Nährwert|http|www\.|"
     r"Rezepte$|Rezeptkategor|Zurück zu|filiale\.|kaufland\.|"
     r"QR-Code|Einkaufsliste\.$|Smartphone|Tablet|"
-    r"\d{2}\.\d{2}\.\d{4}|Rezept \|| - Rezept|^\d+ von \d+|^Notizen:?$|"
+    r"\d{2}\.\d{2}\.\d{4}|Rezept \|| - Rezept|^\d+ von \d+|^Seite \d+(\s*(von|/)(\s*\d+)?)?$|^Notizen:?$|"
     r"Zubereitungszeit|Arbeitszeit|Gesamtzeit|Ruhezeit|^Backzeit|Schwierigkeit|Rezeptautor|"
     r"^Für \d+ Portion|^©|^(\d+\s*(Min|Std)\.?\s*)+$|Angaben pro|Foto:|Copyright|"
     r"^([\d,.()]+\s*(g|mg|kcal|kj)?\s*)+$",
@@ -240,7 +240,7 @@ def pdf_text_bereinigen(text):
     if not text:
         return ""
     text = re.sub(r"-\n([a-zäöüß])", r"\1", text)
-    text = re.sub(r"[-]", "", text)     # Symbol-Schriften (Icons) aus Webseiten-Ausdrucken
+    text = re.sub(r"[\ue000-\uf8ff]", "", text)     # Symbol-Schriften (Icons) aus Webseiten-Ausdrucken
     text = re.sub(r"[ \t]{2,}", " ", text)
     text = re.sub(r"[ \t]+,", ",", text)            # "Zucchini , grob" → "Zucchini, grob"
     text = re.sub(r",(?=[^\s\d])", ", ", text)      # "Oregano,frisch" → "Oregano, frisch" (1,5 bleibt)
@@ -290,7 +290,9 @@ def pdf_spalten_grenze(woerter, breite):
     """Mitte der breitesten senkrechten Lücke zwischen zwei Spalten oder None. Einzelne breite
     Wörter (z. B. im Titel) dürfen die Lücke kreuzen."""
     # Je x-Position zählen, wie viele Wörter links enden bzw. rechts beginnen (Präfixsummen statt
-    # für jedes x alle Wörter zu durchlaufen)
+    # für jedes x alle Wörter zu durchlaufen). Obergrenze: eine PDF mit absurd breiter Seite soll
+    # keine riesigen Listen anlegen (A0 hat ~2400 pt).
+    breite = min(breite, 5000)
     groesse = int(breite) + 2
     endet, beginnt = [0] * groesse, [0] * groesse
     for w in woerter:
@@ -378,7 +380,9 @@ def pdf_spalten_extrahieren(seite, woerter=None, text=None):
         else:
             links_woerter.extend(w for w in zeile if w["x1"] <= grenze)
             rechts_woerter.extend(w for w in zeile if w["x0"] >= grenze)
-    if len(rechts_woerter) < 5:
+    # Eine echte zweite Spalte steht auf mehreren Zeilen – nicht nur der Rest einer langen Zeile
+    # einer einspaltigen Seite, der zufällig hinter der gefundenen Lücke beginnt
+    if len(rechts_woerter) < 5 or len({round(w["top"] / 3) for w in rechts_woerter}) < 3:
         return einspaltig()
 
     # Spalten nach Y-Koordinate gruppieren (Zeilen rekonstruieren)
@@ -544,12 +548,18 @@ def pdf_abschnitte_erkennen(links_text, rechts_text, gesamt_text, titel="", kopf
 
     return abschnitte
 
+def pdf_seitenrand(text, n=3):
+    """Die ersten und letzten n Zeilen eines Seitentexts – nur dort stehen Kopf- und Fußzeilen."""
+    zeilen = [z.strip() for z in text.splitlines() if len(z.strip()) > 3]
+    return set(zeilen[:n] + zeilen[-n:])
+
 def pdf_text_extrahieren(pfad):
     """Extrahiert Text aus einer PDF mit Spalten-Unterstützung."""
     from collections import Counter
     links_gesamt = []
     rechts_gesamt = []
     alle_texte = []
+    raender = []   # je Seite: die Zeilen am oberen und unteren Rand (je Spalte)
 
     pdfium_doc = None
     titel = ""
@@ -569,13 +579,16 @@ def pdf_text_extrahieren(pfad):
                         titel = pdf_titel_nach_schrift(seite)
                 links, rechts = pdf_spalten_extrahieren(seite, woerter, seitentext)
                 if rechts:
-                    links_gesamt.append(pdf_text_bereinigen(links))
-                    rechts_gesamt.append(pdf_text_bereinigen(rechts))
+                    l, r = pdf_text_bereinigen(links), pdf_text_bereinigen(rechts)
+                    links_gesamt.append(l)
+                    rechts_gesamt.append(r)
                     alle_texte.append(pdf_text_bereinigen(links + "\n" + rechts))
+                    raender.append(pdf_seitenrand(l) | pdf_seitenrand(r))
                 else:
                     text = pdf_text_bereinigen(links)
                     alle_texte.append(text)
                     links_gesamt.append(text)
+                    raender.append(pdf_seitenrand(text))
     finally:
         if pdfium_doc is not None:
             pdfium_doc.close()
@@ -584,8 +597,9 @@ def pdf_text_extrahieren(pfad):
     rechts_text = "\n\n".join(t for t in rechts_gesamt if t)
     gesamt = "\n\n".join(t for t in alle_texte if t)
 
-    # Zeilen, die auf mehreren Seiten gleich vorkommen, sind Kopf- oder Fußzeilen
-    zaehler = Counter(z for t in alle_texte for z in {l.strip() for l in t.splitlines() if len(l.strip()) > 3})
+    # Zeilen, die auf mehreren Seiten gleich oben oder unten stehen, sind Kopf- oder Fußzeilen.
+    # Nur der Seitenrand zählt: dieselbe Zutat in zwei Gruppen ("125 g Butter") bleibt erhalten.
+    zaehler = Counter(z for rand in raender for z in rand)
     kopfzeilen = frozenset(z for z, n in zaehler.items() if n >= 2)
 
     abschnitte = pdf_abschnitte_erkennen(links_text, rechts_text, gesamt, titel, kopfzeilen)
@@ -3256,9 +3270,11 @@ def zutat_parsen(text):
             return 1.0, "Stück", f"{m4.group(2)} {m4.group(1).strip()}"
         return 1.0, m4.group(2), m4.group(1).strip()
 
-    # Nachgestellte Stückzahl ohne Einheit: "Eier 6", "Apfel, süß säuerlich 1" (nicht "Mehl Type 405")
+    # Nachgestellte Stückzahl ohne Einheit: "Eier 6", "Apfel, süß säuerlich 1" (nicht "Mehl Type 405",
+    # und nur kleine Zahlen: "Gouda 48" oder "Zartbitterschokolade 70" meinen Fett/Kakao in Prozent)
     m5 = re.match(r"^(\D.*?)\s+(\d{1,2})$", text)
-    if m5 and not re.search(r"\b(type|typ|größe|nr|gr)\.?$", m5.group(1), re.I):
+    if (m5 and int(m5.group(2)) <= 20
+            and not re.search(r"\b(type|typ|größe|nr|gr)\.?$", m5.group(1), re.I)):
         return float(m5.group(2)), "Stück", m5.group(1).strip()
 
     return 1.0, "Stück", text

@@ -221,7 +221,7 @@
         {%- if p.mhd_status == 'abgelaufen' -%}{%- set statusfarbe = '#6b7280' -%}
         {%- elif p.mhd_status == 'kritisch' -%}{%- set statusfarbe = 'var(--danger)' -%}
         {%- elif p.mhd_status == 'warnung' -%}{%- set statusfarbe = 'var(--warning)' -%}
-        {%- elif p.menge < p.mindestmenge and p.mindestmenge > 0 -%}{%- set statusfarbe = 'var(--danger)' -%}
+        {%- elif p.unter_min -%}{%- set statusfarbe = 'var(--danger)' -%}
         {%- elif p.ist_angebrochen -%}{%- set statusfarbe = '#fb923c' -%}
         {%- endif -%}
         <tr id="p{{ p.id }}"{% if p.barcode %} data-barcode="{{ p.barcode }}"{% endif %}{% if statusfarbe %} style="--statusfarbe: {{ statusfarbe }};"{% endif %}>
@@ -256,10 +256,10 @@
                 <input type="hidden" name="wert" value="1">
                 <button type="submit" class="geb-btn" title="1 {{ p.einheit }} entfernen">−</button>
               </form>
-              <span class="menge-wert" style="text-align:center; color:{{ 'var(--danger)' if p.menge < p.mindestmenge else 'inherit' }}">
-                {{ p.menge|int if p.menge == p.menge|int else p.menge }} {{ p.einheit }}
-                <span style="display:block; font-size:0.68rem; color:var(--muted);">= {{ (p.menge / p.gebinde_wert)|round(1) }} Kisten</span>
-                {% if p.inhalt_text %}<span class="menge-inhalt">{{ p.inhalt_text }}{% if p.menge > 0 and p.menge != 1 %} · {{ p.gesamt_text }}{% endif %}</span>{% endif %}
+              <span class="menge-wert" style="text-align:center; color:{{ 'var(--danger)' if p.unter_min else 'inherit' }}">
+                {{ p.anzeige_menge|int if p.anzeige_menge == p.anzeige_menge|int else p.anzeige_menge }} {{ p.einheit }}
+                <span style="display:block; font-size:0.68rem; color:var(--muted);">= {{ (p.anzeige_menge / p.gebinde_wert)|round(1) }} Kisten</span>
+                {% if p.inhalt_text %}<span class="menge-inhalt">{{ p.inhalt_text }}{% if p.anzeige_menge > 0 and p.anzeige_menge != 1 %} · {{ p.gesamt_text }}{% endif %}</span>{% endif %}
                 {% if p.offen_text %}<span class="menge-inhalt menge-offen">1 offen: {{ p.offen_text }}</span>{% endif %}
               </span>
               <form method="post" action="{{ url_for('menge_anpassen', id=p.id, kategorie=kat_filter or none, lagerort=ort_filter or none) }}" style="margin:0;">
@@ -276,9 +276,9 @@
                 <input type="hidden" name="wert" value="1">
                 <button type="submit">−</button>
               </form>
-              <span class="menge-wert" style="color: {{ 'var(--danger)' if p.menge < p.mindestmenge else 'inherit' }}">
-                {{ p.menge|int if p.menge == p.menge|int else p.menge }} {{ p.einheit }}
-                {% if p.inhalt_text %}<span class="menge-inhalt">{{ p.inhalt_text }}{% if p.menge > 0 and p.menge != 1 %} · {{ p.gesamt_text }}{% endif %}</span>{% endif %}
+              <span class="menge-wert" style="color: {{ 'var(--danger)' if p.unter_min else 'inherit' }}">
+                {{ p.anzeige_menge|int if p.anzeige_menge == p.anzeige_menge|int else p.anzeige_menge }} {{ p.einheit }}
+                {% if p.inhalt_text %}<span class="menge-inhalt">{{ p.inhalt_text }}{% if p.anzeige_menge > 0 and p.anzeige_menge != 1 %} · {{ p.gesamt_text }}{% endif %}</span>{% endif %}
                 {% if p.offen_text %}<span class="menge-inhalt menge-offen">1 offen: {{ p.offen_text }}</span>{% endif %}
               </span>
               <form method="post" action="{{ url_for('menge_anpassen', id=p.id, kategorie=kat_filter or none, lagerort=ort_filter or none) }}" style="display:inline">
@@ -291,7 +291,14 @@
           </td>
           <td class="td-infos">
             {% if p.lagerort %}<span class="td-lagerort">{{ p.lagerort }}</span>{% endif %}
-            {% if p.mhd %}
+            {% if p.gruppe_n > 1 %}
+              {# Mehrere MHD: je Packungsgruppe ein Badge, Klick öffnet die zugehörige Zeile #}
+              {% for z in p.zeilen %}
+              <a class="mhd-badge mhd-{{ z.mhd_status }}" href="{{ url_for('produkt_detail', id=z.id) }}"
+                 title="Diese Zeile öffnen" style="text-decoration:none;">
+                {{ z.menge|int if z.menge == z.menge|int else z.menge }} × {{ z.mhd.strftime('%d.%m.%Y') if z.mhd else 'ohne MHD' }}</a>
+              {% endfor %}
+            {% elif p.mhd %}
               <span class="mhd-badge mhd-{{ p.mhd_status }}">{{ p.mhd.strftime('%d.%m.%Y') }}</span>
             {% endif %}
             <span class="kat-tag">{{ p.kategorie }}</span>
@@ -300,6 +307,7 @@
             <!-- Zur Einkaufsliste hinzufügen -->
             <button class="btn btn-ghost btn-sm" title="Zur Einkaufsliste"
                     onclick='einkaufModal({{ p.name | tojson }}, {{ p.einheit | tojson }}, {{ p.gebinde_wert or 0 }})'>🛒</button>
+            {# Bei mehreren MHD wirken Umlagern, „A“ und Löschen auf die Zeile mit dem frühesten MHD (wie − und +) #}
             <!-- Umlagern -->
             <button class="btn btn-ghost btn-sm" title="Umlagern"
                     onclick='umlagerModal({{ p.id }}, {{ p.name | tojson }}, {{ (p.lagerort or "") | tojson }}, {{ p.menge }}, {{ p.einheit | tojson }}, {{ kat_filter | tojson }}, {{ ort_filter | tojson }})'>📍</button>
@@ -314,7 +322,7 @@
               </button>
             </form>
             <form method="post" action="{{ url_for('produkt_loeschen', id=p.id, kategorie=kat_filter or none, lagerort=ort_filter or none) }}" style="display:inline"
-              onsubmit='return confirm({{ (p.name ~ " wirklich löschen?") | tojson }})'>
+              onsubmit='return confirm({{ ((p.name ~ " – nur die Zeile mit MHD " ~ (p.mhd.strftime("%d.%m.%Y") if p.mhd else "ohne Angabe") ~ " (" ~ (p.menge|int if p.menge == p.menge|int else p.menge) ~ " " ~ p.einheit ~ ") löschen? Die übrigen MHD bleiben erhalten.") if p.gruppe_n > 1 else (p.name ~ " wirklich löschen?")) | tojson }})'>
               <button type="submit" class="btn btn-ghost btn-sm">🗑️</button>
             </form>
           </td>

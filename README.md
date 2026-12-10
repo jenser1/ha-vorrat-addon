@@ -24,10 +24,12 @@ https://github.com/user-attachments/assets/2beb3bbe-1006-4bad-8492-f8aa60174484
 ### 📦 Vorratsverwaltung
 - Produkte mit Menge, Einheit, Lagerort und Kategorie verwalten
 - **MHD-Warnungen** – farbcodiert (grün/gelb/rot/grau)
-- **Mindestmengen** – automatische Warnung bei Unterschreitung
+- **📅 Mehrere MHD je Produkt**: gleiche Produkte mit verschiedenem MHD getrennt erfassen – in der Übersicht eine Zeile mit Gesamtmenge und je MHD ein Schildchen („2 × 20.10.2027“)
+- **Mindestmengen** – automatische Warnung bei Unterschreitung (je Produkt, über alle MHD und Lagerorte)
 - Menge direkt per +/- Stepper anpassen
 - **✏️ Bearbeiten an einem Platz**: Klick auf den Produktnamen öffnet die Produktseite – dort stehen alle Angaben in einem Formular (Name, Menge, Inhalt, Lagerort, Kategorie, MHD, Gebinde, Einfrieren/Einkochen, Bild, Nährwerte, Notiz) mit einem Speichern-Knopf; „Speichern & zur Übersicht" springt zurück zur Zeile des Produkts. Dazu „verwendet in Rezepten"
-- **📷 Barcode-Scan** beim Anlegen – mit dem Scanner der Home-Assistant-App (Android & iPhone), der Handykamera, per Foto oder mit einem Handscanner: Name, Packungsinhalt, Nährwerte und Bild kommen automatisch aus **Open Food Facts**; ein schon bekannter Barcode bucht nur die Menge zu. Die Suche in der Übersicht findet Produkte auch über den Barcode
+- **📷 Barcode-Scan** beim Anlegen – mit dem Scanner der Home-Assistant-App (Android & iPhone), der Handykamera, per Foto oder mit einem Handscanner: Name, Packungsinhalt, Nährwerte und Bild kommen automatisch aus **Open Food Facts**; ein schon bekannter Barcode bucht nur die Menge zu, auf Wunsch mit eigenem MHD
+- **🔎 Scan-Knopf an der Suche**: in der Übersicht 📷 antippen, Barcode scannen – das Produkt öffnet sich direkt. Die Suche findet Produkte auch über die eingetippte EAN oder mit einem Handscanner
 - **Bild & Nährwerte** per Foto-Upload oder automatisch über **Open Food Facts** (per Barcode oder Namenssuche)
 - **⚖️ Packungsinhalt**: optional „Inhalt pro Packung/Dose/Stück" (z. B. 500 g, 1 l) – die Übersicht zeigt dann „3 Packung · à 500 g · 1,5 kg"; Open Food Facts trägt den Inhalt automatisch ein
 - **Angebrochen-Balken**: Füllstand der offenen Packung per Schieberegler (mit Packungsinhalt auch in Gramm, z. B. „noch 300 g") – unter 15 % wird automatisch 1 abgezogen
@@ -47,7 +49,7 @@ https://github.com/user-attachments/assets/2beb3bbe-1006-4bad-8492-f8aa60174484
   - „Fehlende Zutaten hinzufügen" schreibt die echte Fehlmenge auf die Einkaufsliste – bei Packungsware als ganze Packungen
 - **👥 Portionen-Umrechner**: Rezept für 4 Personen, du kochst für 2 oder 10? Portionen mit −/+ einstellen – alle Mengen, der Vorrat-Abgleich, die Einkaufsliste und „🍳 Gekocht" rechnen mit (lesbar als 1½ Eier, ¾ Packung, 188 g)
 - **📷 Rezeptfotos**: eigenes Foto hochladen oder beim Web-Import das Foto der Rezeptseite übernehmen – groß auf der Rezeptkarte und als Titelbild
-- **PDF-Import** mit automatischer Spalten-Erkennung
+- **PDF-Import** mit automatischer Spalten-Erkennung – auch für im Browser als PDF gespeicherte Rezeptseiten; Zutaten werden in Menge, Einheit und Name zerlegt
 - **Web-Import** von Chefkoch, Kaufland, Lidl und hunderten weiteren Seiten
 - **📋 Text-Import**: Rezept aus freiem Text einfügen (Instagram-/Facebook-Bildunterschrift, WhatsApp, Koch-App) – wird automatisch in Zutaten & Schritte zerlegt, editierbare Vorschau
 - **👨‍🍳 Kochmodus**: Vollbild-Ansicht Schritt für Schritt beim Kochen – große Schrift, Fortschrittsbalken, einblendbare Zutaten, Bildschirm bleibt an (Wake Lock)
@@ -265,7 +267,44 @@ Hier stehen die **aktuelle und die vorherige Version**. Alle älteren Versionen 
 Version schon fertig ist – stehen in der **[CHANGELOG.md](CHANGELOG.md)**.
 Home Assistant zeigt beim Update der App automatisch die neuen Einträge an.
 
-### 2.0.0 – aktuelle Version
+### 2.0.4 – aktuelle Version
+
+#### 📷 Scan-Knopf an der Suche
+- In der Übersicht steht neben dem Suchfeld jetzt ein **📷-Knopf**: Barcode scannen, und das Produkt öffnet sich direkt – mit dem Scanner der Home-Assistant-App, der Handykamera oder per Foto
+- Gesucht wird im ganzen Vorrat, auch wenn gerade nach Kategorie oder Lagerort gefiltert ist. Liegt das Produkt an mehreren Orten (z. B. Butter im Kühlschrank und in der Gefriertruhe), zeigt die App eine Auswahl
+- Unbekannter Barcode: **➕ Neu anlegen** öffnet „Neues Produkt“ mit dem gescannten Barcode, die Produktdaten kommen gleich aus Open Food Facts
+- Ein Handscanner im Suchfeld findet Produkte jetzt ebenfalls unabhängig vom Filter
+
+#### 📅 Gleiche Produkte mit unterschiedlichem MHD
+- Beim Barcode-Scan eines schon vorhandenen Produkts gibt es jetzt ein Feld **MHD der neuen Packung**. Ist es ein anderes MHD als bisher, legt die App automatisch eine eigene Zeile mit diesem MHD am selben Lagerort an; bei gleichem MHD oder ohne Angabe wird wie bisher zugebucht
+- Der Scan zeigt die Gesamtmenge und je MHD die Menge („2 × MHD 11.12.2026 · 3 × MHD 15.01.2027“)
+- In der Übersicht steht ein Produkt mit mehreren MHD am selben Lagerort in **einer** Zeile (Teilmengen an einem anderen Lagerort sowie Eingefrorenes und Eingekochtes bleiben eigene Zeilen): Gesamtmenge, darunter je MHD ein Badge wie „2 × 20.10.2027“ (frühestes zuerst). „−“, „+“, Umlagern, „angebrochen“ und Löschen wirken auf die Packung mit dem frühesten MHD (die Löschen-Nachfrage nennt das MHD); ein Klick auf ein Badge öffnet die einzelne Zeile zum Bearbeiten
+- Die Mindestmenge gilt je Produkt über alle Zeilen, nicht je MHD-Zeile; Einkaufsliste („Auto“) und Sensor `unter_mindestmenge` nutzen die Gesamtmenge
+- Der Hinweis „Barcode doppelt“ erscheint nur noch, wenn ein Produkt mit anderem Namen denselben Barcode hat
+
+#### 📄 Rezept-Import
+- PDF-Import: Zutaten werden wie beim Web-Import in **Menge, Einheit und Name** zerlegt („500 g Schafskäse“ → 500 · g · Schafskäse) statt alle als „1 Stück“
+- Zutaten-Erkennung (PDF, Web, Text): Kommazahlen („1,5 kg“), Spannen („60 bis 100 g“ → 100 g), „ca.“, „eine Prise“, ausgeschriebene Einheiten (Gramm, Milliliter, Teelöffel, Päckchen …), cl/dl in ml und „gehäufte EL“
+- Einheiten außerhalb der Auswahl (z. B. Bund, Zehe) bleiben beim Import und beim späteren Bearbeiten des Rezepts erhalten statt auf „Stück“ zu springen
+- Rezept bearbeiten: Mengen wie 0,25 oder 0,33 lassen sich speichern (vorher nur Schritte von 0,1)
+
+#### 🎨 Lesbarkeit im Erscheinungsbild „Wie Home Assistant“
+- Statistik-Kacheln, Mengen-Knöpfe und Infofelder nutzen jetzt die Farben des aktiven Themes statt fester weißer Flächen (behebt das auch im Dunkel-Modus)
+- Die App prüft den Kontrast des HA-Themes und korrigiert nur Farben, die sonst nicht lesbar wären – auch bei halbtransparenten oder unvollständigen Themes. Blau, Rot und Grün des HA-Standard-Themes bleiben unverändert
+- Platzhalter in Eingabefeldern sind auch auf farbigen Themes zu sehen
+- Die Dialoge „Einkaufsliste“ und „Umlagern“ nutzen die Theme-Farbe und haben bei durchscheinenden Themes eine feste Fläche
+
+#### 🐛 Fehlerbehebungen
+- Handy und Tablet: Die Knöpfe in der Kopfzeile waren zu breit, dadurch ließ sich die ganze Seite seitlich verschieben (Übersicht, Einkauf, Rezepte, Essensplaner). Auf schmalen Bildschirmen zeigen sie jetzt nur das Symbol, und die Menüleiste unten passt wieder ganz auf den Bildschirm („Hinzufügen“ heißt dort jetzt „Neu“)
+- PDF-Import: PDFs ohne Zeichenbreiten (z. B. aus Koch-Apps, erzeugt mit dart_pdf) lieferten Buchstabensalat – solche Seiten liest die App jetzt über pdfium
+- PDF-Import: Zweispaltige Rezepte werden an der echten Lücke zwischen den Spalten getrennt statt immer in der Seitenmitte; umbrochene Zutaten („2 Zucchini, grob“ + „gewürfelt“) werden wieder zu einer Zeile
+- PDF-Import: Ausgedruckte Rezeptseiten (z. B. Chefkoch, REWE, LECKER, kochbar, gutekueche im Browser als PDF gespeichert) – Titel aus der größten Schrift (auch zweizeilig), Kopf- und Fußzeilen jeder Seite, Zeitangaben, Symbole, Tipps, Nährwerte, Bildunterschriften und Seiten-Fußbereiche landen nicht mehr in Zutaten oder Anleitung
+- PDF-Import: Einspaltiger Fließtext wird nicht mehr in der Seitenmitte zerschnitten, doppelt gedruckte Zeichen („11..“ statt „1.“) werden entfernt, Aufzählungszeichen und Gruppenüberschriften („Für die Fülle“) fallen aus den Zutaten, „Mehl 300 Gramm“ wird zu „300 Gramm Mehl“
+- PDF-Import: Zubereitungsschritte mit „•“ gehen nicht verloren, Zutaten ohne Menge wie „Olivenöl zum Braten und für die Form“ bleiben in der Liste, Wörter wie „und so“ in einer Zutat beenden die Zutatenliste nicht mehr, Titel wie „Name - Rezept | Supermarkt“ werden erkannt, und Dateien mit der Endung „.PDF“ werden angenommen
+
+🙏 Die getrennten MHD, den besseren Rezept-Import und die Lesbarkeit im Erscheinungsbild „Wie Home Assistant“ hat [@redfox1921](https://github.com/redfox1921) beigesteuert – danke!
+
+### 2.0.0 – vorherige Version
 
 #### 📷 Barcode-Scan
 - Beim Anlegen eines Produkts: Barcode per Kamera (BarcodeDetector, ZXing als Fallback), Handscanner oder EAN-Eingabe erfassen
@@ -283,31 +322,3 @@ Home Assistant zeigt beim Update der App automatisch die neuen Einträge an.
 #### 🐛 Fehlerbehebungen
 - Open Food Facts: Packungsgrößen mit Tausenderpunkt wie „1.000 g“ wurden als 1 g gelesen
 - Open Food Facts: Lieferte der Server statt eines Bildes eine Fehlerseite, landete sie als Produktbild – jetzt wird geprüft, ob es wirklich ein Bild ist
-
-### 1.8.3 – vorherige Version
-
-#### 👥 Portionen-Umrechner
-- Auf der Rezeptseite steht über den Zutaten jetzt **„👥 Für [−] 4 [+] Portionen“** – einfach auf 2, 3 oder 10 Portionen stellen (oder die Zahl eintippen), alle Mengen werden sofort umgerechnet
-- Gut lesbare Mengen: **188 g** statt 187,5 g, **1½ Eier**, **¾ Packung**, **2¼ EL** – fährt man mit der Maus über eine Menge, steht die Originalmenge daneben
-- Der **Vorrat-Abgleich** rechnet mit: Für 10 Portionen reichen 4 Eier eben nicht mehr (⚠️)
-- **„Fehlende Zutaten hinzufügen“**, **„🍳 Gekocht“**, **„📅 Zum Essensplan“** und die Zutatenliste im **Kochmodus** übernehmen die gewählte Portionenzahl
-- **↺ Original** stellt die Mengen des Rezepts wieder her. Die Portionen bleiben beim Neuladen der Seite erhalten, das Rezept selbst wird nicht verändert
-- Vom Essensplaner aus (🍳) ist der Umrechner gleich auf die geplante Personenzahl gestellt
-
-#### 🎨 Neues Erscheinungsbild
-- In den Einstellungen gibt es zwei neue Erscheinungsbilder:
-  - **🏠 Wie Home Assistant** – die App übernimmt live das Theme, das du in Home Assistant gewählt hast: Farben, Hell/Dunkel, Kartenrundung und sogar den Dashboard-Hintergrund. Wechselst du in HA das Theme, passt sich die App sofort an. Außerhalb von HA richtet sie sich nach Hell/Dunkel des Geräts
-  - **🔮 Glas** – Farbverlauf im Hintergrund, durchscheinende Karten mit Weichzeichner und Überschriften mit Trennlinie, im Stil moderner HA-Dashboards. Funktioniert mit allen 6 Farben
-- Dialoge und der Kochmodus bleiben dabei immer gut lesbar (feste Fläche statt durchscheinend)
-- Die markierte Seite in der Seitenleiste erscheint jetzt in deiner gewählten Farbe
-
-#### 📷 Rezeptfotos
-- Rezepte können ein **Foto** haben: im Rezeptformular hochladen (JPG, PNG, GIF, WebP bis 5 MB), ersetzen oder entfernen
-- Beim **Web-Import** wird das Foto der Rezeptseite gleich mit angeboten („Foto der Webseite übernehmen“)
-- Die Rezeptkarten zeigen das Foto groß statt des Symbols, die Rezeptseite oben als Titelbild
-
-#### 🐛 Fehlerbehebungen
-- Einkaufsliste: Stück, Packungen, Dosen usw. werden auf **ganze** aufgerundet – statt „3,5 Eier“ also 4 (g/kg/ml/l bleiben genau)
-- Einstellungen: Die Kacheln für Sprache und Währung waren im Dunkel-Modus weiß – jetzt in den Farben des Themes
-
-💾 Die Datenbank wird beim Start automatisch ergänzt (Spalte für das Rezeptfoto) – vorhandene Rezepte bleiben unverändert.

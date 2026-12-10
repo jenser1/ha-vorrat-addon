@@ -5,9 +5,9 @@
 {% set wochentage = ['Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag','Sonntag'] %}
 
 {% block topbar_actions %}
-  <a href="{{ url_for('essensplan', woche=woche-1) }}" class="btn btn-ghost">‹ Woche</a>
+  <a href="{{ url_for('essensplan', woche=woche-1) }}" class="btn btn-ghost" title="Vorherige Woche" aria-label="Vorherige Woche">‹<span class="tb-text"> Woche</span></a>
   <a href="{{ url_for('essensplan') }}" class="btn btn-ghost" style="margin-left:6px;">Heute</a>
-  <a href="{{ url_for('essensplan', woche=woche+1) }}" class="btn btn-ghost" style="margin-left:6px;">Woche ›</a>
+  <a href="{{ url_for('essensplan', woche=woche+1) }}" class="btn btn-ghost" style="margin-left:6px;" title="Nächste Woche" aria-label="Nächste Woche"><span class="tb-text">Woche </span>›</a>
 {% endblock %}
 
 {% block content %}

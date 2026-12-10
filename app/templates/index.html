@@ -3,13 +3,16 @@
 {% block page_title %}Übersicht{% endblock %}
 
 {% block topbar_actions %}
-  <a href="{{ url_for('produkt_neu') }}" class="btn btn-primary">➕ Produkt hinzufügen</a>
-  <a href="{{ url_for('produkt_neu', konserv='eingefroren') }}" class="btn btn-ghost" style="margin-left:6px;">❄️ Einfrieren</a>
-  <a href="{{ url_for('produkt_neu', konserv='eingekocht') }}" class="btn btn-ghost" style="margin-left:6px;">🥫 Einkochen</a>
+  <a href="{{ url_for('produkt_neu') }}" class="btn btn-primary" title="Produkt hinzufügen" aria-label="Produkt hinzufügen">➕<span class="tb-text"> Produkt hinzufügen</span></a>
+  <a href="{{ url_for('produkt_neu', konserv='eingefroren') }}" class="btn btn-ghost" style="margin-left:6px;" title="Einfrieren" aria-label="Einfrieren">❄️<span class="tb-text"> Einfrieren</span></a>
+  <a href="{{ url_for('produkt_neu', konserv='eingekocht') }}" class="btn btn-ghost" style="margin-left:6px;" title="Einkochen" aria-label="Einkochen">🥫<span class="tb-text"> Einkochen</span></a>
 {% endblock %}
 
 {% block content %}
 <style>
+/* Suchfeld mit Scan-Knopf */
+.such-feld { display: flex; gap: 8px; flex: 1; min-width: 230px; }
+
 /* ── Mobile Karten-Ansicht für Produkte ── */
 @media (max-width: 640px) {
   .table-wrap { overflow-x: visible; }
@@ -53,8 +56,8 @@
   .geb-btn { width: 44px; height: 44px; font-size: 1.3rem; }
   .geb-btn-kiste { height: 44px; font-size: 0.8rem; padding: 0 14px; }
 
-  /* Suchfeld volle Breite, Sortier-Buttons darunter */
-  #produkt-suche { flex-basis: 100%; }
+  /* Suchfeld + Scan-Knopf volle Breite, Sortier-Buttons darunter */
+  .such-feld { flex-basis: 100%; }
 
   /* Aktionen: kein nowrap auf Mobile, größere Touch-Buttons */
   .td-aktionen { white-space: normal; gap: 6px; }
@@ -90,7 +93,7 @@
 .table-wrap tr:target > td { animation: zeile-markieren 2.5s ease-out; }
 @keyframes zeile-markieren { from { background: rgba(251, 146, 60, 0.28); } to { background: transparent; } }
 
-/* Packungsinhalt unter der Menge: "à 500 g · 1,5 kg" / "1 offen: noch 300 g" */
+/* Packungsinhalt unter der Menge:"à 500 g · 1,5 kg" / "1 offen: noch 300 g" */
 .menge-inhalt { display: block; font-size: 0.68rem; font-weight: 500; color: var(--muted); white-space: nowrap; }
 .menge-offen  { color: #fb923c; }
 </style>
@@ -149,15 +152,25 @@
 
     <!-- Suche + Sortierung -->
     <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; width:100%;">
-      <input type="text" id="produkt-suche" placeholder="🔍 Produkt oder Barcode suchen…" oninput="produktSuche()"
-             autocomplete="off" title="Name oder Barcode (EAN) – auch mit Handscanner; Enter öffnet einen einzelnen Treffer"
-             style="flex:1; min-width:170px; padding:8px 12px; border:1px solid var(--border);
-                    border-radius:8px; background:var(--card); color:var(--text); font-size:0.9rem;">
+      <div class="such-feld">
+        <input type="text" id="produkt-suche" placeholder="🔍 Produkt oder Barcode suchen…" oninput="produktSuche()"
+               autocomplete="off" title="Name oder Barcode (EAN) – auch mit Handscanner; Enter öffnet einen einzelnen Treffer"
+               style="flex:1; min-width:0; padding:8px 12px; border:1px solid var(--border);
+                      border-radius:8px; background:var(--card); color:var(--text); font-size:0.9rem;">
+        <button type="button" class="btn btn-ghost" id="scan-start" style="flex:none; padding:8px 13px;"
+                title="Barcode scannen und Produkt öffnen" aria-label="Barcode scannen und Produkt öffnen">📷</button>
+      </div>
       <span style="font-size:0.72rem; color:var(--muted); font-weight:600; white-space:nowrap;">Sortieren:</span>
       {% for key, label in [('standard','Standard'), ('name','🔤 Name'), ('mhd','📅 MHD'), ('menge','🔢 Menge')] %}
         <a href="{{ url_for('index', kategorie=kat_filter or none, lagerort=ort_filter or none, sort=key) }}"
            class="btn btn-sm {% if sort == key %}btn-primary{% else %}btn-ghost{% endif %}">{{ label }}</a>
       {% endfor %}
+    </div>
+
+    <!-- Scan-Knopf an der Suche: Kamerabild, Meldung, Auswahl bei mehreren Treffern -->
+    <div id="scan-box" style="width:100%;">
+      {% include "_scanner.html" %}
+      <div id="scan-treffer" style="display:none; margin-top:8px; gap:8px; flex-wrap:wrap; align-items:center;"></div>
     </div>
 
     <!-- Kategorie-Chips -->
@@ -568,6 +581,62 @@ document.getElementById('produkt-suche').addEventListener('keydown', function(e)
   var treffer = produktSuche();
   var link = treffer.length === 1 ? treffer[0].querySelector('.td-name a') : null;
   if (link) location.href = link.href;
+  // Barcode nicht in der (evtl. gefilterten) Liste: im ganzen Vorrat nachsehen
+  else if (!treffer.length && /^\d{8,14}$/.test(this.value.trim())) codeSuchen(this.value.trim());
+});
+
+// ── Scan-Knopf an der Suche: Barcode im ganzen Vorrat suchen (auch außerhalb des Filters) ──
+var VORRAT_URL = {{ url_for('api_barcode_vorrat', code='CODE')|tojson }};
+var NEU_URL = {{ url_for('produkt_neu', barcode='CODE')|tojson }};
+var suchNr = 0;   // nur die neueste Abfrage zählt
+var scanner = barcodeScanner(codeSuchen, function () { document.getElementById('produkt-suche').focus(); });
+document.getElementById('scan-start').onclick = function () { trefferLeeren(); scanner.starten(); };
+// Neue Suche getippt: Meldung des letzten Scans ist überholt
+document.getElementById('produkt-suche').addEventListener('input', function () { trefferLeeren(); scanner.status(''); });
+
+function trefferLeeren() {
+  var box = document.getElementById('scan-treffer');
+  box.textContent = '';
+  box.style.display = 'none';
+}
+function trefferKnopf(text, url, klasse) {
+  var a = document.createElement('a');
+  a.href = url; a.className = 'btn ' + klasse; a.textContent = text;
+  var box = document.getElementById('scan-treffer');
+  box.appendChild(a);
+  box.style.display = 'flex';
+}
+
+async function codeSuchen(code) {
+  var nr = ++suchNr;
+  trefferLeeren();
+  scanner.status('Suche ' + code + ' …');
+  try {
+    var r = await fetch(VORRAT_URL.replace('CODE', code));
+    var d = await r.json().catch(function () { throw new Error('Serverfehler (' + r.status + ')'); });
+    if (nr !== suchNr) return;
+    if (!r.ok) { scanner.status(d.fehler || 'Fehler', true); return; }
+    if (d.treffer.length === 1) {
+      scanner.status('✔ ' + d.treffer[0].name + ' wird geöffnet …');
+      location.href = d.treffer[0].url;
+    } else if (d.treffer.length) {
+      scanner.status('Mehrere Treffer – welchen öffnen?');
+      d.treffer.forEach(function (t) {
+        trefferKnopf((t.symbol ? t.symbol + ' ' : '') + t.name + ' · ' + t.menge_text + ' ' + t.einheit +
+                     (t.lagerort ? ' · 📍 ' + t.lagerort : ''), t.url, 'btn-ghost');
+      });
+    } else {
+      scanner.status('Barcode ' + d.code + ' ist noch bei keinem Produkt eingetragen. Gibt es das Produkt schon, ' +
+                     'trag den Barcode auf der Produktseite ein.');
+      trefferKnopf('➕ Neu anlegen', NEU_URL.replace('CODE', d.code), 'btn-primary');
+    }
+  } catch (e) {
+    if (nr === suchNr) scanner.status('Suche fehlgeschlagen: ' + (e && e.message ? e.message : e), true);
+  }
+}
+// „Zurück“ des Browsers zeigt die alte Seite unverändert: Meldung „wird geöffnet …“ entfernen
+window.addEventListener('pageshow', function (e) {
+  if (e.persisted) { trefferLeeren(); scanner.status(''); }
 });
 
 </script>

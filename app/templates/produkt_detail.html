@@ -3,10 +3,6 @@
 {% block page_title %}{{ p.name }}{% endblock %}
 
 {% block topbar_actions %}
-  <style>
-    /* Am Handy nur Symbole – sonst passen die drei Knöpfe nicht in die Kopfleiste */
-    @media (max-width: 520px) { .tb-text { display: none; } }
-  </style>
   <a href="{{ zurueck_url }}" class="btn btn-ghost" title="Zur Übersicht" aria-label="Zur Übersicht">←<span class="tb-text"> Übersicht</span></a>
   <a href="#bearbeiten" class="btn btn-ghost" style="margin-left:6px;" title="Zum Bearbeiten-Formular" aria-label="Bearbeiten">✏️<span class="tb-text"> Bearbeiten</span></a>
   <form method="post" action="{{ url_for('produkt_loeschen', id=p.id) }}" style="display:inline; margin-left:6px;"

@@ -4,7 +4,7 @@
 Home Assistant Add-on für Haushalts-Vorratsverwaltung mit Rezepten, Einkaufslisten und Web-Import.
 
 **GitHub:** https://github.com/jenser1/ha-vorrat-addon
-**Aktuelle Version:** 2.0.0
+**Aktuelle Version:** 2.0.4
 
 ---
 
@@ -36,13 +36,14 @@ ha-vorrat-addon/
     ├── app.py           # Flask-App (alle Routen & Logik)
     ├── translations.py  # DE/EN/FR/ES Übersetzungen
     ├── requirements.txt
-    ├── static/          # Icons, manifest.json, zxing-0.21.3.min.js + zxing-LICENSE.txt (lokal mitgeliefert)
+    ├── static/          # Icons, manifest.json, scan.js (Barcode-Scanner), zxing-0.21.3.min.js + zxing-LICENSE.txt
     └── templates/
         ├── base.html              # Layout, Bottom-Nav, Themes
         ├── index.html             # Produktübersicht mit Stepper
         ├── produkt_form.html      # Neues Produkt anlegen
         ├── produkt_detail.html    # Produktseite: Überblick + EIN Bearbeiten-Formular
         ├── _produkt_felder.html   # Include: Grundfelder (Neu + Produktseite)
+        ├── _scanner.html          # Include: Kamerabild, Meldung, Foto-Aufnahme für static/scan.js
         ├── einkauf_uebersicht.html # Einkaufslisten-Übersicht
         ├── einkauf.html           # Einkaufsliste Detail
         ├── rezepte.html           # Rezeptübersicht
@@ -204,6 +205,8 @@ Werte werden per direktem SQL gespeichert/geladen (nicht ORM).
   `--primary-background-color`; MutationObserver übernimmt Theme-Wechsel live. Halbtransparente
   HA-Karten → `data-glas` (Weichzeichner, feste `--flaeche` für Dialoge/Kochmodus).
   Außerhalb von HA: Hell/Dunkel nach `prefers-color-scheme`.
+  Kontrastprüfung (seit 2.0.4, PR #11 von redfox1921): Text unter 4,5:1 und Akzentfarben unter 3:1
+  (`MIN_AKZENT`) werden angepasst – das HA-Standard-Theme soll dabei aussehen wie in HA.
 - **glas:** Farbverlauf aus `--primary` (color-mix), Karten rgba + backdrop-filter,
   Abschnittsüberschriften `.card-header .card-title` in Großbuchstaben mit Linie.
 - Karten nutzen `--card-radius` / `--card-shadow` (Standard 16px / leichter Schatten).
@@ -220,6 +223,12 @@ Werte werden per direktem SQL gespeichert/geladen (nicht ORM).
 
 ### ✅ Implementiert
 - Produktverwaltung mit MHD, Mindestmenge, Lagerort, Kategorie
+- Mehrere MHD je Produkt (seit 2.0.4, PR #9 von redfox1921): je MHD eine eigene `produkt`-Zeile, keine neue Tabelle
+  - `_gruppen_schluessel()` = Name + Einheit → Mindest- und Gesamtmenge über alle Zeilen (gruppen_summen,
+    unter_mindest_gruppen; auch Einkauf „Auto“ und Sensor)
+  - `_zeilen_schluessel()` = zusätzlich Lagerort + Konservierung → was die Übersicht zu EINER Zeile zusammenfasst;
+    Aktionen wirken auf die Zeile mit dem frühesten MHD, MHD-Badges öffnen die einzelne Zeile
+  - Scan mit anderem MHD: produkt_zeile_fuer_mhd() legt die neue Zeile an (nur gleicher Ort/gleiche Konservierung)
 - Farbränder: rot (abgelaufen/unter Minimum), orange (Warnung/angebrochen)
 - Angebrochen-Status mit orangem Rahmen
 - Produktseite (Klick auf Namen) = EINZIGER Platz zum Bearbeiten (Wunsch des Users):
@@ -236,8 +245,9 @@ Werte werden per direktem SQL gespeichert/geladen (nicht ORM).
   - Bild-Upload nach BILDER_DIR (/share/vorratsverwaltung/bilder), send_from_directory
   - Open Food Facts: /produkt/<id>/off-suche (Namenssuche) + /off-import (per Barcode/code)
     openfoodfacts_suche() nutzt search.openfoodfacts.org (Fallback /cgi/search.pl)
-- Barcode-Scan (seit 2.0.0, Grundlage PR #5 von redfox1921) – Scan-Box auf „Neues Produkt“ (JS inline in
-  produkt_form.html):
+- Barcode-Scan (seit 2.0.0, Grundlage PR #5 von redfox1921) – Scan-Box auf „Neues Produkt“ und 📷-Knopf an der
+  Suche der Übersicht. Scanner für alle Seiten: static/scan.js (`barcodeScanner(beiCode, beiEintippen)`) +
+  Include _scanner.html; die Seiten selbst regeln nur, was mit dem erkannten Code passiert:
   - Wege: Scanner der Companion-App über den External Bus des HA-Frontends (`bar_code/scan`;
     `window.top.externalBus` wird nur während des Scans umgeleitet – interne, undokumentierte Schnittstelle),
     Live-Kamera (BarcodeDetector, sonst ZXing; nur mit HTTPS), Foto-Scan (ZXing, auch über http://),
@@ -245,13 +255,16 @@ Werte werden per direktem SQL gespeichert/geladen (nicht ORM).
   - ZXing liegt lokal in app/static (kein fremdes Skript im HA-Origin) und wird erst bei Bedarf geladen
   - GET /api/barcode/<code>: erst eigener Vorrat (barcode_varianten: UPC-A = EAN-13 mit führender 0), sonst
     openfoodfacts_abrufen(); POST /api/barcode/<id>/zubuchen (AJAX mit X-CSRF-Token)
+  - GET /api/barcode/<code>/vorrat (Übersicht): nur eigener Vorrat, ohne OFF und unabhängig vom Filter; ein
+    Treffer je Übersichtszeile (_zeilen_schluessel). 1 Treffer → Produktseite, mehrere → Auswahl, keiner →
+    /produkt/neu?barcode=<code> (schlägt dort sofort nach)
   - scan_zubuchmenge(): Packung/Stück → 1, g/kg/ml/l → ganze Packung aus OFF
     (off_inhalt_parsen(gesamt=True), Multipacks über _off_stueckzahl, Tausenderpunkte über _off_zahl)
   - off_bild_speichern(): OFF-Bild über bild_herunterladen() (SSRF-geschützt), Typ per bild_endung()
   - Feld „Barcode (EAN)“ in _produkt_felder.html (id f-barcode, vom Scan gefüllt) → barcode_aus_formular();
     barcode_doppelt_hinweis() warnt, wenn ein anderes Produkt denselben Code hat
   - Übersichtssuche: `<tr data-barcode>`; findet Teil-EAN und UPC/EAN mit führenden Nullen; Enter bei genau
-    einem Treffer öffnet das Produkt
+    einem Treffer öffnet das Produkt, Enter mit ganzer EAN ohne Treffer sucht im ganzen Vorrat (codeSuchen)
 - Angebrochen-Balken auf der Detailseite: Füllstand-Schieberegler (angebrochen_prozent)
   - Route /produkt/<id>/anbruch (aktion=start/stop/set); unter 15 % → menge-1, angebrochen=0
   - farbige Füll-Div (orange, <15 % rot), Slider transparent darüber (WebKit-tauglich)
@@ -289,7 +302,9 @@ Werte werden per direktem SQL gespeichert/geladen (nicht ORM).
   5-Min-Schleife -> Sensor überlebt HA-Neustarts (REST-States sind sonst flüchtig).
   HA-Helfer _ha_post() mit raise_for_status + Logging. Portabel: notify-Liste live per
   ha_notify_dienste() (/api/services), nichts hartkodiert.
-- PDF-Import mit Spalten-Erkennung (Kaufland-Format)
+- PDF-Import mit Spalten-Erkennung (Kaufland-Format, seit 2.0.4 auch ausgedruckte Rezeptseiten, PR #10 von
+  redfox1921): pdf_spalten_grenze() sucht die echte Lücke, pdf_seitenrand() erkennt Kopf-/Fußzeilen nur am
+  Seitenrand, zutat_parsen() zerlegt in Menge/Einheit/Name; Zutatenzeile als Include _zutat_zeile.html
 - Web-Import via Schema.org (Chefkoch, Kaufland, etc.)
   - HEADERS ohne "br" (Brotli): requests dekodiert nur gzip/deflate ohne Zusatzpaket,
     sonst kommt Binärmüll zurück und der Import scheitert ("Kein Rezept gefunden")
@@ -305,7 +320,8 @@ Werte werden per direktem SQL gespeichert/geladen (nicht ORM).
 - Rezeptfotos (Upload, automatisch beim Web-Import)
 - Portionen-Umrechner auf der Rezeptseite
 - PWA-fähig (als App installierbar)
-- Bottom-Navigation (mobil) + Sidebar (Desktop)
+- Bottom-Navigation (mobil) + Sidebar (Desktop); Knöpfe in der Kopfzeile: Text in `<span class="tb-text">`
+  (am Handy/Tablet ausgeblendet) + `title`/`aria-label`, sonst wird die Seite breiter als der Bildschirm
 - HA Dashboard-Sensoren (abgelaufen, bald, unter Minimum)
 - 🛒 Button: Produkte direkt zur Einkaufsliste
 - Produkte direkt zur Einkaufsliste hinzufügen (Modal)
@@ -380,7 +396,7 @@ stehen in `CLAUDE.local.md` – per `.gitignore` vom Upload ausgeschlossen.
 ---
 
 ## Nächste geplante Features
-- Barcode-Scan & Behälter mit QR-Code: Reihenfolge steht öffentlich in **ROADMAP.md** (Schritte 1–10,
+- Barcode-Scan & Behälter mit QR-Code: Reihenfolge steht öffentlich in **ROADMAP.md** (Schritte 1–9,
   Einfrieren/Einkochen zuletzt) – dort pflegen, nicht hier doppelt
 - Übersicht aufräumen: Filter als 3 Auswahllisten, Kacheln anklickbar, „A“-Knopf als Symbol
 - Doppelte Lagerorte (z.B. „Küche“ + „Küche “ mit Leerzeichen) zusammenführen + beim Speichern strippen

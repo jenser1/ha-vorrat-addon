@@ -3,9 +3,9 @@
 {% block page_title %}Rezepte{% endblock %}
 
 {% block topbar_actions %}
-  <a href="{{ url_for('rezept_pdf_import') }}" class="btn btn-ghost">📄 PDF</a>
-  <a href="{{ url_for('rezept_web_import') }}" class="btn btn-ghost" style="margin-left:6px;">🌐 Import</a>
-  <a href="{{ url_for('rezept_neu') }}" class="btn btn-primary" style="margin-left:6px;">✍️ Neues Rezept</a>
+  <a href="{{ url_for('rezept_pdf_import') }}" class="btn btn-ghost" title="PDF importieren" aria-label="PDF importieren">📄<span class="tb-text"> PDF</span></a>
+  <a href="{{ url_for('rezept_web_import') }}" class="btn btn-ghost" style="margin-left:6px;" title="Web/Text importieren" aria-label="Web/Text importieren">🌐<span class="tb-text"> Import</span></a>
+  <a href="{{ url_for('rezept_neu') }}" class="btn btn-primary" style="margin-left:6px;" title="Neues Rezept" aria-label="Neues Rezept">✍️<span class="tb-text"> Neues Rezept</span></a>
 {% endblock %}
 
 {% block content %}

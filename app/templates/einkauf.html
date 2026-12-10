@@ -3,7 +3,7 @@
 {% block page_title %}{{ liste.name }}{% endblock %}
 
 {% block topbar_actions %}
-  <a href="{{ url_for('einkauf') }}" class="btn btn-ghost">← Alle Listen</a>
+  <a href="{{ url_for('einkauf') }}" class="btn btn-ghost" title="Alle Listen" aria-label="Alle Listen">←<span class="tb-text"> Alle Listen</span></a>
   {% if unter_mindest %}
   <form method="post" action="{{ url_for('einkauf_auto', liste_id=liste.id) }}" style="display:inline; margin-left:8px;">
     <button type="submit" class="btn btn-success">⚡ Auto ({{ unter_mindest|length }})</button>
@@ -129,7 +129,7 @@
         <input type="text" name="einzelpreis"
                value="{{ '%.2f'|format(e.einzelpreis)|replace('.', ',') if e.einzelpreis else '' }}"
                placeholder="0,00"
-               style="width:70px; padding:5px 8px; font-size:0.85rem; text-align:right;"
+               style="width:70px; min-width:46px; padding:5px 8px; font-size:0.85rem; text-align:right;"
                oninput="berechneGesamt(this, {{ e.menge }})">
         <div style="color:var(--muted); font-size:0.8rem;">=</div>
         <div class="gesamt-anzeige" style="font-weight:700; color:var(--primary); font-size:0.9rem; min-width:60px;">

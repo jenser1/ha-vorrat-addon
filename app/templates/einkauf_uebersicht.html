@@ -5,8 +5,8 @@
 {% block topbar_actions %}
   <form method="post" action="{{ url_for('einkauf_liste_neu') }}" style="display:flex; gap:8px; align-items:center;">
     <input type="text" name="name" placeholder="Neue Liste..." required
-           style="padding:7px 12px; border:1px solid var(--border); border-radius:8px; font-size:0.88rem; width:160px;">
-    <button type="submit" class="btn btn-primary">➕ Erstellen</button>
+           style="padding:7px 12px; border:1px solid var(--border); border-radius:8px; font-size:0.88rem; width:clamp(110px, 36vw, 160px);">
+    <button type="submit" class="btn btn-primary" title="Liste erstellen" aria-label="Liste erstellen">➕<span class="tb-text"> Erstellen</span></button>
   </form>
 {% endblock %}
 

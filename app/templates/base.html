@@ -353,6 +353,29 @@
       .btn-sm { padding: 6px 10px; font-size: 0.78rem; }
     }
 
+    /* ══ HANDY: Kopfzeile darf nie breiter als der Bildschirm werden – sonst lässt sich die ganze Seite
+       seitlich verschieben ══ */
+    @media (max-width: 767px) {
+      .topbar { gap: 10px; }
+      .topbar-left { min-width: 0; flex: 1 1 auto; }
+      .topbar-left .topbar-logo { flex: none; }
+      .topbar h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .topbar-actions .btn { white-space: nowrap; }
+    }
+    /* Knöpfe in der Kopfzeile nur als Symbol: Text in <span class="tb-text">, dazu title + aria-label.
+       Auch am Tablet hochkant – dort nimmt die Seitenleiste 220px weg */
+    @media (max-width: 600px), (min-width: 768px) and (max-width: 940px) { .tb-text { display: none; } }
+    @media (max-width: 600px) {
+      .topbar { padding: 0 10px; }
+      .topbar-actions { gap: 6px; }
+      .topbar-actions > *, .topbar-actions .btn { margin: 0 !important; }   /* Abstand kommt aus gap */
+      .topbar-actions .btn { padding: 6px 10px; min-width: 42px; min-height: 40px; }
+    }
+    @media (max-width: 400px) {
+      .nav-item { padding: 8px 2px; }
+      .nav-item > span { letter-spacing: -0.01em; }
+    }
+
     /* ══ DESKTOP: Sidebar wieder einblenden ══ */
     @media (min-width: 768px) {
       body {
@@ -430,6 +453,7 @@
         background: var(--bg);
         margin-left: 220px;
         flex: 1;
+        min-width: 0;   /* sonst schiebt eine breite Tabelle die ganze Seite auf */
         display: flex;
         flex-direction: column;
         min-height: 100vh;
@@ -449,7 +473,7 @@
 
       .content {
         padding: 24px;
-        max-width: none;
+        max-width: 100%;   /* nie breiter als .main-wrap – breite Tabellen scrollen in .table-wrap */
       }
     }
 
@@ -834,9 +858,10 @@
     <span class="nav-icon">📅</span>
     <span>Planer</span>
   </a>
-  <a href="{{ url_for('produkt_neu') }}" class="nav-item {{ 'active' if request.endpoint == 'produkt_neu' }}">
+  <a href="{{ url_for('produkt_neu') }}" class="nav-item {{ 'active' if request.endpoint == 'produkt_neu' }}"
+     title="Neues Produkt" aria-label="Neues Produkt">
     <span class="nav-icon">➕</span>
-    <span>Hinzufügen</span>
+    <span>Neu</span>
   </a>
   <a href="{{ url_for('rezept_web_import') }}" class="nav-item {{ 'active' if request.endpoint == 'rezept_web_import' }}">
     <span class="nav-icon">🌐</span>

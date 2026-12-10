@@ -1933,6 +1933,7 @@ def produkt_neu():
     masseinheiten = {e: einheit_basis(e) for e in [*(kontext.get("einheiten") or []), *EINHEITEN]
                      if ist_masseinheit(e)}
     return render_template("produkt_form.html", produkt=None, konserv_vorwahl=_vorwahl,
+                           barcode_vorwahl=barcode_aus_formular(request.args),  # Scan in der Übersicht, unbekannt
                            zurueck_url=uebersicht_url(), masseinheiten=masseinheiten, **kontext)
 
 def _zahl_oder_none(wert):
@@ -2463,6 +2464,35 @@ def api_barcode(code):
         # Unbekannter Code ist kein Abbruch: Barcode trotzdem übernehmen, Name von Hand
         return jsonify({"code": code, "off": None, "fehler": fehler})
     return jsonify({"code": code, "off": daten})
+
+@app.route("/api/barcode/<code>/vorrat")
+def api_barcode_vorrat(code):
+    """Scan-Knopf an der Suche: nur im eigenen Vorrat suchen (ohne Open Food Facts), unabhängig vom Filter.
+    Ein Treffer je Zeile der Übersicht; leere Zeilen nur, wenn zu dem Barcode nichts mehr da ist."""
+    code = re.sub(r"\D", "", code or "")
+    if not (6 <= len(code) <= 14):
+        return jsonify({"fehler": "Ungültiger Barcode."}), 400
+    varianten = barcode_varianten(code)
+    konserviert, frost = konserv_art(), frost_lagerorte()
+    gruppen = {}
+    for p in Produkt.query.all():
+        p.ist_eingekocht = konserviert.get(p.id) == "eingekocht"
+        p.ist_eingefroren = not p.ist_eingekocht and (p.id in konserviert or bool(p.lagerort and p.lagerort in frost))
+        gruppen.setdefault(_zeilen_schluessel(p), []).append(p)
+    treffer = []
+    for zeilen in gruppen.values():
+        if not any((p.barcode or "") in varianten for p in zeilen):
+            continue
+        # Gleiche Zeile wie beim Klick auf den Namen in der Übersicht: frühestes MHD, leere zuletzt
+        p = min(zeilen, key=lambda q: ((q.menge or 0) <= 0, q.mhd is None, q.mhd or date.max, q.id))
+        menge = round(sum(q.menge for q in zeilen if (q.menge or 0) > 0), 3)
+        treffer.append({"name": p.name, "lagerort": p.lagerort or "", "menge": menge,
+                        "menge_text": zahl_de(menge, 3), "einheit": p.einheit,
+                        "symbol": "❄️" if p.ist_eingefroren else "🥫" if p.ist_eingekocht else "",
+                        "url": url_for("produkt_detail", id=p.id)})
+    treffer = [t for t in treffer if t["menge"] > 0] or treffer
+    treffer.sort(key=lambda t: (t["name"].lower(), bool(t["symbol"]), t["lagerort"].lower()))
+    return jsonify({"code": code, "treffer": treffer})
 
 @app.route("/api/barcode/<int:id>/zubuchen", methods=["POST"])
 def api_barcode_zubuchen(id):

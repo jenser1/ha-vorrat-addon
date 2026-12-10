@@ -20,6 +20,11 @@
 - PDF-Import: Ausgedruckte Rezeptseiten (z. B. Chefkoch, REWE, LECKER, kochbar, gutekueche im Browser als PDF gespeichert) – Titel aus der größten Schrift (auch zweizeilig), Kopf- und Fußzeilen jeder Seite, Zeitangaben, Symbole, Tipps, Nährwerte, Bildunterschriften und Seiten-Fußbereiche landen nicht mehr in Zutaten oder Anleitung
 - PDF-Import: Einspaltiger Fließtext wird nicht mehr in der Seitenmitte zerschnitten, doppelt gedruckte Zeichen („11..“ statt „1.“) werden entfernt, Aufzählungszeichen und Gruppenüberschriften („Für die Fülle“) fallen aus den Zutaten, „Mehl 300 Gramm“ wird zu „300 Gramm Mehl“
 - PDF-Import: Zubereitungsschritte mit „•“ gehen nicht verloren, Zutaten ohne Menge wie „Olivenöl zum Braten und für die Form“ bleiben in der Liste, Wörter wie „und so“ in einer Zutat beenden die Zutatenliste nicht mehr, Titel wie „Name - Rezept | Supermarkt“ werden erkannt, und Dateien mit der Endung „.PDF“ werden angenommen
+### 🎨 Lesbarkeit im Erscheinungsbild „Wie Home Assistant“
+- Statistik-Kacheln, Mengen-Knöpfe und Infofelder nutzen jetzt die Farben des aktiven Themes statt fester weißer Flächen (behebt das auch im Dunkel-Modus)
+- Die App prüft den Kontrast des HA-Themes und korrigiert nur Farben, die sonst nicht lesbar wären – auch bei halbtransparenten oder unvollständigen Themes. Blau, Rot und Grün des HA-Standard-Themes bleiben unverändert
+- Platzhalter in Eingabefeldern sind auch auf farbigen Themes zu sehen
+- Die Dialoge „Einkaufsliste“ und „Umlagern“ nutzen die Theme-Farbe und haben bei durchscheinenden Themes eine feste Fläche
 
 ## 2.0.0
 

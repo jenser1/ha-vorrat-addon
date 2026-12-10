@@ -276,11 +276,11 @@
   <div class="card">
     <div class="card-title" style="margin-bottom:12px;">👁️ Vorschau</div>
     <div style="display:flex; flex-direction:column; gap:8px; font-size:0.9rem;">
-      <div style="display:flex; justify-content:space-between; padding:10px; background:#f8fafc; border-radius:8px;">
+      <div style="display:flex; justify-content:space-between; padding:10px; background:var(--weich); border-radius:8px;">
         <span>{{ t.products }}</span>
         <span style="color:var(--primary); font-weight:600;">{{ t.save }}</span>
       </div>
-      <div style="display:flex; justify-content:space-between; padding:10px; background:#f8fafc; border-radius:8px;">
+      <div style="display:flex; justify-content:space-between; padding:10px; background:var(--weich); border-radius:8px;">
         <span>{{ t.total_price }}</span>
         <span style="font-weight:600;">
           {% if settings.waehrung == 'EUR' %}12,99 €
@@ -289,7 +289,7 @@
           {% else %}$ 14.99{% endif %}
         </span>
       </div>
-      <div style="display:flex; justify-content:space-between; padding:10px; background:#f8fafc; border-radius:8px;">
+      <div style="display:flex; justify-content:space-between; padding:10px; background:var(--weich); border-radius:8px;">
         <span>{{ t.expiry_short }}</span>
         <span class="mhd-badge mhd-warnung">{{ t.mhd_warning }}</span>
       </div>

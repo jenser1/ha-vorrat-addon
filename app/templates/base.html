@@ -22,6 +22,9 @@
       --danger: #ef4444;
       --warning: #f59e0b;
       --success: #10b981;
+      --auf-primary: white;
+      --auf-danger: white;
+      --auf-success: white;
     }
 
     /* Hell-Modus (Standard) */
@@ -36,6 +39,7 @@
       --topbar-bg: #1e293b;
       --topbar-text: white;
       --input-bg: white;
+      --frost: #0369a1;
     }
 
     /* Dunkel-Modus */
@@ -50,6 +54,7 @@
       --topbar-bg: #0f172a;
       --topbar-text: #e2e8f0;
       --input-bg: #1e293b;
+      --frost: #38bdf8;
     }
 
     /* Farben: Blau (Standard) */
@@ -69,6 +74,7 @@
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
       background: var(--bg);
       color: var(--text);
+      --weich: color-mix(in srgb, var(--text) 7%, transparent);  /* dezente Fläche, passt zu jedem Theme */
       min-height: 100vh;
       padding-bottom: calc(var(--nav-h) + var(--safe-bottom));
     }
@@ -90,7 +96,7 @@
 
     .topbar-left { display: flex; align-items: center; gap: 10px; }
     .topbar-logo { font-size: 1.4rem; }
-    .topbar h1 { font-size: 1rem; font-weight: 600; color: white; }
+    .topbar h1 { font-size: 1rem; font-weight: 600; color: var(--topbar-text, white); }
 
     .topbar-actions {
       display: flex;
@@ -205,7 +211,7 @@
     }
 
     .stat {
-      background: white;
+      background: var(--card);
       border-radius: 14px;
       padding: 14px;
       box-shadow: 0 1px 4px rgba(0,0,0,0.08);
@@ -265,9 +271,9 @@
     }
 
     .btn:active { opacity: 0.75; transform: scale(0.97); }
-    .btn-primary { background: var(--primary); color: white; }
-    .btn-danger  { background: var(--danger); color: white; }
-    .btn-success { background: var(--success); color: white; }
+    .btn-primary { background: var(--primary); color: var(--auf-primary); }
+    .btn-danger  { background: var(--danger); color: var(--auf-danger); }
+    .btn-success { background: var(--success); color: var(--auf-success); }
     .btn-ghost   { background: transparent; color: var(--muted); border: 1px solid var(--border); }
     .btn-sm      { padding: 7px 12px; font-size: 0.8rem; min-height: 36px; }
 
@@ -317,13 +323,12 @@
       width: 36px; height: 36px;
       border-radius: 8px;
       border: 1.5px solid var(--border);
-      background: #ffffff;
-      color: #1f2937;
       cursor: pointer;
       font-size: 1.1rem;
       display: flex; align-items: center; justify-content: center;
       touch-action: manipulation;
     }
+    .stepper button, .geb-btn { background: var(--input-bg, #ffffff); color: var(--text); }
     .stepper .menge-wert { font-weight: 600; min-width: 40px; text-align: center; font-size: 0.95rem; }
 
     /* ══ KAT TAG ══ */
@@ -415,7 +420,7 @@
       .badge-sidebar {
         margin-left: auto;
         background: var(--primary);
-        color: white;
+        color: var(--auf-primary);
         border-radius: 999px;
         padding: 1px 7px;
         font-size: 0.7rem;
@@ -450,16 +455,31 @@
 
     /* ══ THEME „WIE HOME ASSISTANT“ ══
        Die Variablen setzt das Skript direkt nach dem body-Tag live aus dem aktiven HA-Theme. */
-    body[data-skin="ha"] .card { border: var(--ha-rand-breite, 0) solid var(--ha-rand-farbe, var(--border)); }
+    body[data-skin="ha"][data-theme="dark"] { color-scheme: dark; }
+    body[data-skin="ha"][data-theme="light"] { color-scheme: light; }
+    body[data-skin="ha"] option { background: var(--flaeche); color: var(--text); }
+    body[data-skin="ha"] ::placeholder { color: var(--muted); opacity: 0.8; }   /* Browser-Grau ist auf bunten Themes unsichtbar */
+    body[data-skin="ha"] .card, body[data-skin="ha"] .stat {
+      border: var(--ha-rand-breite, 0) solid var(--ha-rand-farbe, var(--border));
+    }
+    body[data-skin="ha"] .stat {
+      border-radius: var(--card-radius, 14px);
+      box-shadow: var(--card-shadow, 0 1px 4px rgba(0,0,0,0.08));
+    }
     body[data-skin="ha"][data-ha-bg] { background: var(--ha-hintergrund); background-attachment: fixed; }
     body[data-skin="ha"][data-ha-bg] .main-wrap { background: transparent; }
+    body[data-skin="ha"] .kat-tag { background: var(--weich); color: var(--text); }
+    body[data-skin="ha"] .topbar .btn-ghost {
+      color: var(--topbar-text);
+      border-color: color-mix(in srgb, var(--topbar-text) 35%, transparent);
+    }
     body[data-skin="ha"] .sidebar { border-right: 1px solid var(--border); }
     body[data-skin="ha"] .sidebar-logo { color: var(--sidebar-text); border-bottom-color: var(--border); }
-    body[data-skin="ha"] .sidebar-section { color: var(--muted); }
+    body[data-skin="ha"] .sidebar-section { color: var(--sidebar-text); opacity: 0.72; }
     body[data-skin="ha"] .sidebar a:hover { color: var(--sidebar-text); }
-    body[data-skin="ha"] .sidebar a.active { color: var(--primary); }
+    body[data-skin="ha"] .sidebar a.active { color: var(--nav-aktiv, var(--primary)); }
     body[data-skin="ha"] .nav-item { color: var(--sidebar-text); opacity: 0.75; }
-    body[data-skin="ha"] .nav-item.active { color: var(--primary); opacity: 1; }
+    body[data-skin="ha"] .nav-item.active { color: var(--nav-aktiv, var(--primary)); opacity: 1; }
 
     /* ══ THEME „GLAS“ ══ Farbverlauf in der gewählten Farbe + halbtransparente Karten */
     body[data-skin="glas"] {
@@ -524,7 +544,6 @@
   var b = document.body;
   var ZUORDNUNG = [   // App-Variable ← HA-Variablen (die erste vorhandene gewinnt)
     ['--bg', ['--primary-background-color']],
-    ['--flaeche', ['--primary-background-color']],
     ['--card', ['--ha-card-background', '--card-background-color']],
     ['--input-bg', ['--card-background-color']],
     ['--text', ['--primary-text-color']],
@@ -546,19 +565,119 @@
     ['--ha-hintergrund', ['--lovelace-background']]
   ];
   var gesetzt = [];
-  var leinwand = document.createElement('canvas').getContext('2d');
+  var leinwandEl = document.createElement('canvas');
+  leinwandEl.width = leinwandEl.height = 1;
+  var leinwand = leinwandEl.getContext('2d', { willReadFrequently: true });
+  var farbschema = '';
+  var farbCache = {};   // pro Durchlauf: jede Farbe nur einmal über DOM und Canvas auflösen
 
-  function farbeRgba(farbe) {   // beliebige CSS-Farbe → [r, g, b, a] oder null
+  function farbeRgba(farbe) {   // beliebige CSS-Farbe (auch color-mix, light-dark, oklch) → [r, g, b, a] oder null
     if (!farbe || !leinwand) { return null; }
-    leinwand.fillStyle = '#010203';
-    leinwand.fillStyle = farbe;
-    var f = leinwand.fillStyle;
-    if (f === '#010203') { return null; }
-    if (f.charAt(0) === '#') {
-      return [parseInt(f.substr(1, 2), 16), parseInt(f.substr(3, 2), 16), parseInt(f.substr(5, 2), 16), 1];
+    if (farbCache.hasOwnProperty(farbe)) { return farbCache[farbe]; }
+    farbCache[farbe] = null;
+    var sonde = document.createElement('span');
+    sonde.style.display = 'none';
+    if (farbschema) { sonde.style.colorScheme = farbschema; }
+    sonde.style.color = farbe;
+    if (!sonde.style.color) { return null; }
+    b.appendChild(sonde);
+    var berechnet = getComputedStyle(sonde).color;
+    b.removeChild(sonde);
+    leinwand.clearRect(0, 0, 1, 1);
+    leinwand.fillStyle = berechnet;
+    leinwand.fillRect(0, 0, 1, 1);
+    var p = leinwand.getImageData(0, 0, 1, 1).data;
+    return farbCache[farbe] = [p[0], p[1], p[2], p[3] / 255];
+  }
+
+  // ── Lesbarkeit: fremde HA-Themes sind beliebig, darum Kontrast prüfen und nur bei Bedarf korrigieren ──
+  function mischen(x, y, anteil) {
+    return [0, 1, 2].map(function (i) { return x[i] * anteil + y[i] * (1 - anteil); }).concat(1);
+  }
+  function ueber(oben, unten) { return mischen(oben, unten, oben[3]); }   // halbtransparent auf fester Fläche
+  function leuchtdichte(f) {
+    var w = [0, 1, 2].map(function (i) {
+      var c = f[i] / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * w[0] + 0.7152 * w[1] + 0.0722 * w[2];
+  }
+  function kontrast(x, y) {
+    var l1 = leuchtdichte(x), l2 = leuchtdichte(y);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  }
+  function css(f) { return 'rgb(' + Math.round(f[0]) + ',' + Math.round(f[1]) + ',' + Math.round(f[2]) + ')'; }
+  var WEISS = [255, 255, 255, 1], DUNKEL = [17, 24, 39, 1];
+  var MIN_AKZENT = 3;   // WCAG-Grenze für Bedienelemente und große Schrift; für Text gilt 4,5
+  function textFarbe(flaeche) { return kontrast(WEISS, flaeche) >= kontrast(DUNKEL, flaeche) ? WEISS : DUNKEL; }
+  function setzen(name, wert) {
+    b.style.setProperty(name, wert);
+    if (gesetzt.indexOf(name) < 0) { gesetzt.push(name); }
+  }
+  function aktuell(name) { return farbeRgba(getComputedStyle(b).getPropertyValue(name).trim()); }
+
+  function lesbarMachen(grund) {
+    var kartenRoh = aktuell('--card') || grund;
+    var karte = ueber(kartenRoh, grund);
+    var text = aktuell('--text');
+    text = text ? ueber(text, karte) : null;
+    // Muss auf der Karte UND auf getönten Flächen (Infofelder, Chips, Auswahl) lesbar sein
+    function minKontrast(f, basis) {
+      var t = mischen(basis || f, karte, 0.12);
+      return Math.min(kontrast(f, karte), kontrast(f, t));
     }
-    var m = f.match(/[\d.]+/g);
-    return m ? [+m[0], +m[1], +m[2], m.length > 3 ? +m[3] : 1] : null;
+    if (!text || minKontrast(text) < 4.5) { text = textFarbe(karte); setzen('--text', css(text)); }
+    var muted = aktuell('--muted');
+    muted = muted ? ueber(muted, karte) : null;
+    if (!muted || minKontrast(muted, text) < 4.5) {
+      var anteil = 0.72;
+      while (anteil < 1 && minKontrast(mischen(text, karte, anteil), text) < 4.5) { anteil += 0.04; }
+      setzen('--muted', css(mischen(text, karte, Math.min(anteil, 1))));
+    }
+    var rand = aktuell('--border');
+    if (!rand || rand[3] < 0.05 || kontrast(ueber(rand, karte), karte) < 1.15) {
+      setzen('--border', css(mischen(text, karte, 0.24)));
+    }
+    var eingabe = aktuell('--input-bg');
+    if (eingabe && kontrast(text, ueber(eingabe, karte)) < 4.5) { setzen('--input-bg', css(karte)); }
+
+    // Akzentfarben erst unter 3:1 ändern (nur gegen die Karte gemessen): Das Standard-Theme von HA liegt bei
+    // Blau und Grün knapp darüber und soll hier genauso aussehen wie in HA. Bei durchscheinenden Karten ist
+    // der echte Hintergrund (Bild, Verlauf) unbekannt, darum dort mit Reserve wie bei Text.
+    var durchscheinend = kartenRoh[3] < 0.95;
+    function akzentLesbar(f) {
+      return durchscheinend ? minKontrast(f) >= 4.5 : kontrast(f, karte) >= MIN_AKZENT;
+    }
+    [['--primary', '--auf-primary'], ['--danger', '--auf-danger'], ['--warning', ''], ['--success', '--auf-success'], ['--frost', '']].forEach(function (z) {
+      var f = aktuell(z[0]);
+      if (!f) { return; }
+      f = ueber(f, karte);
+      if (!akzentLesbar(f)) {
+        var a = 0.95;
+        while (a > 0 && !akzentLesbar(mischen(f, text, a))) { a -= 0.05; }
+        f = mischen(f, text, Math.max(a, 0));
+        setzen(z[0], css(f));
+      }
+      // Schrift auf farbigen Knöpfen: weiß wie in HA, dunkel nur, wenn Weiß nicht lesbar wäre
+      if (z[1]) { setzen(z[1], css(kontrast(WEISS, f) >= MIN_AKZENT ? WEISS : textFarbe(f))); }
+    });
+
+    [['--sidebar-bg', '--sidebar-text'], ['--topbar-bg', '--topbar-text']].forEach(function (z) {
+      var flaeche = ueber(aktuell(z[0]) || grund, grund);
+      var schrift = aktuell(z[1]);
+      if (!schrift || kontrast(ueber(schrift, flaeche), flaeche) < 4.5) { setzen(z[1], css(textFarbe(flaeche))); }
+    });
+    var seite = ueber(aktuell('--sidebar-bg') || grund, grund);
+    var primaer = aktuell('--primary');
+    var primaerAufSeite = primaer ? ueber(primaer, seite) : null;
+    var aktivFlaeche = primaer ? mischen(primaerAufSeite, seite, 0.22) : seite;
+    var aktivLesbar = primaer && (durchscheinend
+      ? kontrast(primaerAufSeite, aktivFlaeche) >= 4.5 : kontrast(primaerAufSeite, seite) >= MIN_AKZENT);
+    setzen('--nav-aktiv', aktivLesbar ? 'var(--primary)' : 'var(--sidebar-text)');
+    var seitenText = aktuell('--sidebar-text');
+    if (seitenText && kontrast(ueber(seitenText, seite), aktivFlaeche) < 4.5) {
+      setzen('--sidebar-text', css(textFarbe(aktivFlaeche)));
+    }
   }
 
   function anwenden() {
@@ -570,6 +689,7 @@
     } catch (e) { stil = null; }   // andere Adresse als HA → kein Zugriff
     for (var i = 0; i < gesetzt.length; i++) { b.style.removeProperty(gesetzt[i]); }
     gesetzt = [];
+    farbCache = {};
     var hg = stil ? stil.getPropertyValue('--primary-background-color').trim() : '';
     if (!hg) {
       var dunkel = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -581,12 +701,20 @@
     ZUORDNUNG.forEach(function (z) {
       for (var j = 0; j < z[1].length; j++) {
         var wert = stil.getPropertyValue(z[1][j]).trim();
-        if (wert) { b.style.setProperty(z[0], wert); gesetzt.push(z[0]); return; }
+        if (wert) { setzen(z[0], wert); return; }
       }
     });
+    farbschema = stil.getPropertyValue('color-scheme').trim();
     var rgb = farbeRgba(hg);
-    var hell = rgb ? (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) : 255;
-    b.setAttribute('data-theme', hell < 128 ? 'dark' : 'light');
+    var textRoh = farbeRgba(stil.getPropertyValue('--primary-text-color').trim());
+    // Durchsichtiger Hintergrund sagt nichts über Hell/Dunkel: dann nach der Textfarbe entscheiden
+    var istDunkel = rgb && rgb[3] >= 0.5
+      ? (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) < 128
+      : (textRoh ? leuchtdichte(textRoh) > 0.4 : false);
+    b.setAttribute('data-theme', istDunkel ? 'dark' : 'light');
+    var grund = ueber(rgb || [0, 0, 0, 0], istDunkel ? DUNKEL : WEISS);
+    setzen('--flaeche', css(grund));   // Dialoge und Auswahllisten brauchen eine feste Fläche
+    lesbarMachen(grund);
     if (gesetzt.indexOf('--ha-hintergrund') >= 0) { b.setAttribute('data-ha-bg', ''); } else { b.removeAttribute('data-ha-bg'); }
     var karte = farbeRgba(b.style.getPropertyValue('--card'));
     if (karte && karte[3] < 0.95) { b.setAttribute('data-glas', ''); } else { b.removeAttribute('data-glas'); }
@@ -595,7 +723,12 @@
   anwenden();
   // Theme oder Hell/Dunkel in HA gewechselt → sofort übernehmen
   try {
-    var beobachter = new MutationObserver(function () { setTimeout(anwenden, 30); });
+    var wartet = null;
+    var beobachter = new MutationObserver(function () {
+      clearTimeout(wartet);
+      wartet = setTimeout(anwenden, 30);
+    });
+    window.addEventListener('pagehide', function () { clearTimeout(wartet); beobachter.disconnect(); });
     beobachter.observe(window.parent.document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
     beobachter.observe(window.parent.document.head, { childList: true });
   } catch (e) {}
@@ -718,7 +851,7 @@
 <!-- ===== Globaler Küchen-Timer (auf jeder Seite) ===== -->
 <style>
   .timer-fab{ position:fixed; right:16px; bottom:calc(var(--nav-h) + var(--safe-bottom) + 16px);
-    z-index:2000; display:inline-flex; align-items:center; gap:6px; background:var(--primary); color:#fff;
+    z-index:2000; display:inline-flex; align-items:center; gap:6px; background:var(--primary); color:var(--auf-primary);
     border:none; border-radius:999px; padding:14px 16px; font-size:1.15rem; font-weight:700; cursor:pointer;
     box-shadow:0 4px 14px rgba(0,0,0,0.25); font-variant-numeric:tabular-nums; }
   .timer-fab.laeuft{ padding:12px 18px; font-size:1rem; }

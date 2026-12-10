@@ -71,6 +71,10 @@ https://github.com/user-attachments/assets/2beb3bbe-1006-4bad-8492-f8aa60174484
 - **Import** aus dem Web (Chefkoch, Kaufland, Lidl und hunderte weitere Seiten), aus PDF (mit Spalten-Erkennung, auch
   für im Browser als PDF gespeicherte Seiten) oder aus freiem Text (Instagram, Facebook, WhatsApp, Koch-App) mit
   Vorschau zum Korrigieren – Zutaten werden in Menge, Einheit und Name zerlegt
+- **📷 Aus Fotos per KI:** Kochbuchseite, Zettel oder Screenshot fotografieren oder aus der Galerie wählen (bis zu
+  5 Fotos, Reihenfolge änderbar) – der KI-Dienst aus deinem Home Assistant (AI Task) liest den Text, danach dieselbe
+  Vorschau wie beim Text-Import. Nur sichtbar, wenn in HA ein KI-Dienst eingerichtet ist, der Bilder annimmt; die
+  Fotos werden nach dem Lesen gelöscht
 - **Vorrat-Abgleich mit echten Mengen:** rechnet g ↔ kg, ml ↔ l und Packungen um, zählt alle Lagerorte zusammen und
   erkennt Schreibweisen (Zwiebel/Zwiebeln, Hackfleisch/Gehacktes, „Mehl (Type 405)“)
   - ✅ genug da · ⚠️ zu wenig · 🛒 fehlt · ❓ unsicher (nur ähnlicher Name, z. B. Kokosmilch ↔ Milch) · ➖ nicht geprüft

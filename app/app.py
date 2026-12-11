@@ -130,6 +130,9 @@ class Einkaufsliste(db.Model):
     in_bestand = db.Column(db.Boolean, default=False)
     position = db.Column(db.Integer, default=0)
     hinzugefuegt = db.Column(db.DateTime, default=datetime.utcnow)
+    # Verknüpftes Produkt (None = Freitext-Eintrag). Bewusst ohne ForeignKey: wird ein Produkt
+    # gelöscht, setzt produkt_loeschen() den Wert zurück, der Eintrag bleibt als Freitext erhalten.
+    produkt_id = db.Column(db.Integer, nullable=True)
 
     @property
     def gesamtpreis(self):
@@ -2073,6 +2076,8 @@ def produkt_anbruch(id):
 def produkt_loeschen(id):
     p = Produkt.query.get_or_404(id)
     name = p.name
+    # Listeneinträge bleiben als Freitext stehen (beim Buchen greift dann wieder der Namensvergleich)
+    Einkaufsliste.query.filter_by(produkt_id=id).update({"produkt_id": None})
     db.session.delete(p)
     db.session.commit()
     flash(f"'{name}' wurde gelöscht.", "info")
@@ -2651,6 +2656,69 @@ def produkt_umlagern(id):
 
 # ── Routen: Einkaufsliste ──────────────────────────────────────────────────────
 
+def _einkauf_name_schluessel(name):
+    """Vergleichsschlüssel für Produkt ↔ Listeneintrag: ganzer Name, nur Groß-/Kleinschreibung,
+    ß/ss und Leerzeichen am Rand egal – bewusst KEIN Teilwort-Treffer („Milch“ ≠ „Hafermilch“)."""
+    return _norm_text(name).strip()
+
+def _bestes_produkt(kandidaten, einheit):
+    """Aus Produkten gleichen Namens: gleiche Einheit bevorzugt, sonst das älteste (kleinste ID)."""
+    if not kandidaten:
+        return None
+    kandidaten = sorted(kandidaten, key=lambda p: p.id)
+    gleiche_einheit = [p for p in kandidaten if (p.einheit or "") == (einheit or "")]
+    return (gleiche_einheit or kandidaten)[0]
+
+def produkt_fuer_eintrag(e, produkte=None):
+    """Das Produkt zu einem Einkaufslisten-Eintrag: zuerst die gespeicherte Verknüpfung (produkt_id),
+    sonst ein Produkt mit genau gleichem Namen. None = Freitext ohne passendes Produkt.
+    produkte: optional schon geladene Produktliste (spart Abfragen beim Buchen ganzer Listen)."""
+    if e.produkt_id:
+        p = Produkt.query.get(e.produkt_id)
+        if p:
+            return p
+    schluessel = _einkauf_name_schluessel(e.name)
+    if not schluessel:
+        return None
+    if produkte is None:
+        produkte = Produkt.query.all()
+    return _bestes_produkt([p for p in produkte if _einkauf_name_schluessel(p.name) == schluessel],
+                           e.einheit)
+
+def eintrag_in_bestand(e, produkte=None):
+    """Bucht einen Einkaufslisten-Eintrag in den Vorrat: ins verknüpfte bzw. namensgleiche Produkt,
+    sonst als neues Produkt „Nicht zugeordnet“. Merkt sich das Produkt am Eintrag.
+    Gibt (produkt, neu_angelegt) zurück – ohne Commit."""
+    p = produkt_fuer_eintrag(e, produkte)
+    neu = p is None
+    if neu:
+        p = Produkt(name=e.name, menge=e.menge, einheit=e.einheit, mindestmenge=e.menge,
+                    kategorie="Nicht zugeordnet", lagerort="")
+        db.session.add(p)
+        db.session.flush()  # ID für die Verknüpfung
+        if produkte is not None:
+            produkte.append(p)  # weitere Einträge gleichen Namens buchen dann hierauf
+    else:
+        p.menge = round((p.menge or 0) + (e.menge or 0), 3)
+    e.produkt_id = p.id
+    e.in_bestand = True
+    return p, neu
+
+def einkauf_produkte_verknuepfen(cur):
+    """Migration: bestehende Listeneinträge mit dem Produkt gleichen Namens verknüpfen (gleiche Einheit
+    bevorzugt). Einträge ohne eindeutigen Namenstreffer bleiben Freitext. cur = sqlite3-Cursor."""
+    cur.execute("SELECT id, name, einheit FROM produkt")
+    produkte = {}
+    for pid, name, einheit in cur.fetchall():
+        produkte.setdefault(_einkauf_name_schluessel(name), []).append((pid, einheit or ""))
+    cur.execute("SELECT id, name, einheit FROM einkaufsliste WHERE produkt_id IS NULL")
+    for eid, name, einheit in cur.fetchall():
+        kandidaten = sorted(produkte.get(_einkauf_name_schluessel(name), []))
+        if not kandidaten:
+            continue
+        gleich = [k for k in kandidaten if k[1] == (einheit or "")]
+        cur.execute("UPDATE einkaufsliste SET produkt_id=? WHERE id=?", ((gleich or kandidaten)[0][0], eid))
+
 # ── Routen: Einkaufslisten ────────────────────────────────────────────────────
 
 @app.route("/einkauf")
@@ -2705,12 +2773,17 @@ def einkauf_hinzufuegen(liste_id):
     if name:
         preis_str = request.form.get("einzelpreis", "").strip()
         einzelpreis = float(preis_str.replace(",", ".")) if preis_str else None
+        # Aus der Übersicht (🛒) kommt die Produkt-ID mit; nur ein existierendes Produkt verknüpfen
+        produkt_id = request.form.get("produkt_id", type=int)
+        if produkt_id and not Produkt.query.get(produkt_id):
+            produkt_id = None
         e = Einkaufsliste(
             liste_id=liste_id,
             name=name,
             menge=float(request.form.get("menge", 1)),
             einheit=request.form.get("einheit", "Stück"),
-            einzelpreis=einzelpreis
+            einzelpreis=einzelpreis,
+            produkt_id=produkt_id
         )
         db.session.add(e)
         db.session.commit()
@@ -2721,10 +2794,13 @@ def einkauf_auto(liste_id):
     unter_mindest = unter_mindest_gruppen(Produkt.query.all())
     hinzugefuegt = 0
     for p in unter_mindest:
-        existiert = Einkaufsliste.query.filter_by(liste_id=liste_id, name=p.name, erledigt=False).first()
+        existiert = Einkaufsliste.query.filter(
+            Einkaufsliste.liste_id == liste_id, Einkaufsliste.erledigt == False,  # noqa: E712
+            db.or_(Einkaufsliste.produkt_id == p.id, Einkaufsliste.name == p.name)).first()
         if not existiert:
-            fehlend = p.mindestmenge - p.gruppe_menge
-            e = Einkaufsliste(liste_id=liste_id, name=p.name, menge=fehlend, einheit=p.einheit)
+            fehlend = p.mindestmenge - p.gruppe_menge  # Mindestmenge gilt je Produkt über alle MHD-Zeilen
+            e = Einkaufsliste(liste_id=liste_id, name=p.name, menge=fehlend, einheit=p.einheit,
+                              produkt_id=p.id)
             db.session.add(e)
             hinzugefuegt += 1
     db.session.commit()
@@ -2744,24 +2820,11 @@ def einkauf_erledigt(id):
         except: pass
     # Optional: in Bestand buchen
     if request.form.get("in_bestand"):
-        p = Produkt.query.filter(Produkt.name.ilike(f"%{e.name}%")).first()
-        if p:
-            p.menge += e.menge
-            e.in_bestand = True
-            flash(f"'{e.name}' erledigt – Bestand um {e.menge} {e.einheit} erhöht.", "success")
-        else:
-            # Neu anlegen als "Nicht zugeordnet"
-            neu = Produkt(
-                name=e.name,
-                menge=e.menge,
-                einheit=e.einheit,
-                mindestmenge=e.menge,
-                kategorie="Nicht zugeordnet",
-                lagerort=""
-            )
-            db.session.add(neu)
-            e.in_bestand = True
+        _, neu = eintrag_in_bestand(e)
+        if neu:
             flash(f"'{e.name}' neu im Vorrat angelegt (Nicht zugeordnet) – bitte Kategorie ergänzen.", "info")
+        else:
+            flash(f"'{e.name}' erledigt – Bestand um {e.menge} {e.einheit} erhöht.", "success")
     db.session.commit()
     return redirect(url_for("einkauf_liste", liste_id=liste_id))
 
@@ -2777,19 +2840,11 @@ def einkauf_rueckgaengig(id):
 def einkauf_bestand_nachbuchen(id):
     e = Einkaufsliste.query.get_or_404(id)
     if not e.in_bestand:
-        p = Produkt.query.filter(Produkt.name.ilike(f"%{e.name}%")).first()
-        if p:
-            p.menge += e.menge
-            e.in_bestand = True
-            flash(f"'{e.name}' nachgebucht – Bestand um {e.menge} {e.einheit} erhöht.", "success")
-        else:
-            neu = Produkt(
-                name=e.name, menge=e.menge, einheit=e.einheit,
-                mindestmenge=e.menge, kategorie="Nicht zugeordnet", lagerort=""
-            )
-            db.session.add(neu)
-            e.in_bestand = True
+        _, neu = eintrag_in_bestand(e)
+        if neu:
             flash(f"'{e.name}' neu im Vorrat angelegt (Nicht zugeordnet).", "info")
+        else:
+            flash(f"'{e.name}' nachgebucht – Bestand um {e.menge} {e.einheit} erhöht.", "success")
         db.session.commit()
     return redirect(url_for("einkauf_liste", liste_id=e.liste_id))
 
@@ -2819,18 +2874,13 @@ def einkauf_alle_buchen(liste_id):
     erledigte = Einkaufsliste.query.filter_by(liste_id=liste_id, erledigt=True, in_bestand=False).all()
     gebucht = 0
     neu_angelegt = 0
+    produkte = Produkt.query.all()  # einmal laden statt je Eintrag
     for e in erledigte:
-        p = Produkt.query.filter(Produkt.name.ilike(f"%{e.name}%")).first()
-        if p:
-            p.menge += e.menge
-            e.in_bestand = True
-            gebucht += 1
-        else:
-            neu = Produkt(name=e.name, menge=e.menge, einheit=e.einheit,
-                         mindestmenge=e.menge, kategorie="Nicht zugeordnet", lagerort="")
-            db.session.add(neu)
-            e.in_bestand = True
+        _, neu = eintrag_in_bestand(e, produkte)
+        if neu:
             neu_angelegt += 1
+        else:
+            gebucht += 1
     db.session.commit()
     flash(f"{gebucht} Artikel gebucht, {neu_angelegt} neu angelegt.", "success")
     return redirect(url_for("einkauf_liste", liste_id=liste_id))
@@ -4965,11 +5015,14 @@ def db_migrieren():
                 ("einzelpreis", "FLOAT"),
                 ("in_bestand", "BOOLEAN DEFAULT 0"),
                 ("position", "INTEGER DEFAULT 0"),
+                ("produkt_id", "INTEGER"),
             ]:
                 if not spalte_existiert("einkaufsliste", spalte):
                     cur.execute(f"ALTER TABLE einkaufsliste ADD COLUMN {spalte} {typ}")
                     if spalte == "liste_id":
                         cur.execute("UPDATE einkaufsliste SET liste_id = (SELECT id FROM einkaufs_liste LIMIT 1)")
+                    if spalte == "produkt_id":
+                        einkauf_produkte_verknuepfen(cur)
                     conn.commit()
 
         # einstellungen

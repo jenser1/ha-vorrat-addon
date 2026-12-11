@@ -1,5 +1,18 @@
 # Changelog
 
+## Nächste Version
+
+### 🛒 Einkaufsliste kennt ihr Produkt
+- Einträge auf der Einkaufsliste merken sich jetzt das zugehörige Produkt: über 🛒 in der Übersicht und über „Unter Mindestmenge hinzufügen“ angelegte Einträge sind direkt verknüpft
+- Beim Abhaken mit „in Bestand buchen“, beim Nachbuchen und bei „Alle buchen“ wird in genau dieses Produkt gebucht
+- Bestehende Einträge werden beim Start einmalig mit dem Produkt gleichen Namens verknüpft (gleiche Einheit bevorzugt)
+- Freitext-Einträge ohne Produkt bleiben möglich; wird ein Produkt gelöscht, bleibt sein Listeneintrag als Freitext stehen
+
+### 🐛 Fehlerbehebungen
+- Einkaufsliste: Beim Buchen in den Bestand wurde das Produkt über einen Teil des Namens gesucht – „Milch“ landete so z. B. bei „Hafermilch“. Ohne Verknüpfung zählt jetzt nur noch der ganze Name (Groß-/Kleinschreibung egal)
+- „Alle buchen“: Mehrere erledigte Einträge mit demselben neuen Namen legen nur noch ein Produkt an statt mehrere
+- „Zur Einkaufsliste“ (🛒) in der Übersicht: Enthielt der Ingress-Pfad von Home Assistant eine 0, landete der Eintrag nicht auf der gewählten Liste – jetzt wird gezielt nur die Listen-Nummer in der Adresse ersetzt
+
 ## 2.0.4
 
 ### 📷 Scan-Knopf an der Suche

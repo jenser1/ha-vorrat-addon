@@ -486,7 +486,9 @@ document.getElementById('m-liste').addEventListener('change', function() {
 
 function setFormAction(lid) {
   var base = '{{ url_for("einkauf_hinzufuegen", liste_id=0) }}';
-  document.getElementById('einkauf-form').action = base.replace('0', lid);
+  // Gezielt den Platzhalter /0/ ersetzen – im Ingress-Pfad davor steht ein zufälliges Token,
+  // das selbst Nullen enthalten kann (wie in umlagerModal)
+  document.getElementById('einkauf-form').action = base.replace('/0/', '/' + lid + '/');
 }
 
 function kistenZuMenge() {

@@ -214,6 +214,69 @@
     </div>
   </div>
 
+  <!-- Einkaufsliste mit einer To-do-Liste in Home Assistant abgleichen -->
+  {% if im_ha %}
+  <div class="card" id="ha-einkaufsliste">
+    <div class="card-title" style="margin-bottom:6px;">🔄 Einkaufsliste mit Home Assistant abgleichen</div>
+    <p style="color:var(--muted); font-size:0.82rem; margin-bottom:14px;">
+      Spiegelt eine Einkaufsliste der App in eine To-do-Liste von Home Assistant – z. B. zum Abhaken im Laden
+      in der Home-Assistant-App oder für „Milch auf die Einkaufsliste“ per Sprachassistent. Änderungen kommen
+      in beide Richtungen an; die App bleibt die führende Liste.
+    </p>
+    {% if settings.ha_todo_entity %}
+    <div style="font-size:0.82rem; margin-bottom:14px;">
+      {% if ha_todo_status.fehler %}🔴 Letzter Abgleich fehlgeschlagen: {{ ha_todo_status.fehler }}
+      {% elif ha_todo_status.verbunden %}🟢 Verbunden{% if ha_todo_status.zeit %} – zuletzt abgeglichen {{ ha_todo_status.zeit }}{% endif %}
+      {% else %}🟠 Noch keine Verbindung – die App versucht es automatisch weiter.{% endif %}
+    </div>
+    {% endif %}
+    <form method="post">
+      <input type="hidden" name="ha_todo_einstellungen" value="1">
+      <div class="form-group" style="margin-bottom:12px;">
+        <label style="font-size:0.85rem; font-weight:600; color:var(--muted); display:block; margin-bottom:8px;">
+          To-do-Liste in Home Assistant
+        </label>
+        <select name="ha_todo_entity" style="width:100%;">
+          <option value="">— kein Abgleich —</option>
+          {% for t in ha_todo %}
+          <option value="{{ t.entity_id }}" {{ 'selected' if settings.ha_todo_entity == t.entity_id }}>{{ t.name }} ({{ t.entity_id }})</option>
+          {% endfor %}
+          {% if settings.ha_todo_entity and settings.ha_todo_entity not in ha_todo|map(attribute='entity_id')|list %}
+          <option value="{{ settings.ha_todo_entity }}" selected>⚠️ {{ settings.ha_todo_entity }} (nicht gefunden)</option>
+          {% endif %}
+        </select>
+      </div>
+      <div class="form-group" style="margin-bottom:12px;">
+        <label style="font-size:0.85rem; font-weight:600; color:var(--muted); display:block; margin-bottom:8px;">
+          Welche Liste der App
+        </label>
+        <select name="ha_todo_liste_id" style="width:100%;">
+          <option value="">— wie die Ziel-Liste für Scans —</option>
+          {% for l in listen %}
+          <option value="{{ l.id }}" {{ 'selected' if settings.ha_todo_liste_id == l.id }}>{{ l.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <label style="display:flex; gap:10px; align-items:flex-start; margin-bottom:14px; cursor:pointer;">
+        <input type="checkbox" name="ha_todo_einbuchen" value="1" style="width:auto; margin-top:3px;"
+               {{ 'checked' if settings.ha_todo_einbuchen }}>
+        <span>
+          <strong>In Home Assistant abgehakt = in den Vorrat buchen</strong><br>
+          <span style="color:var(--muted); font-size:0.78rem;">
+            Gilt nur für Einträge, die mit einem Produkt verknüpft sind (🛒, Scan, „⚡ Auto“). Freitext-Einträge
+            werden nur abgehakt.
+          </span>
+        </span>
+      </label>
+      <p style="color:var(--muted); font-size:0.78rem; margin-bottom:12px;">
+        Beim ersten Abgleich landen offene Einträge der HA-Liste auch in der App (gleiche Namen werden
+        zusammengelegt). In HA steht die Menge im Text, z. B. „Milch (2 Packung)“.
+      </p>
+      <button type="submit" class="btn btn-primary" style="width:100%;">💾 Abgleich speichern</button>
+    </form>
+  </div>
+  {% endif %}
+
   <!-- Barcode-Scanner über Home Assistant + automatische Einkaufsliste -->
   <div class="card" id="scanner">
     <div class="card-title" style="margin-bottom:6px;">📷 Scanner über Home Assistant &amp; Nachkaufen</div>

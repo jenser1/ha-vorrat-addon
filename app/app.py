@@ -111,6 +111,16 @@ class Produkt(db.Model):
     inhalt = db.Column(db.Float, nullable=True)            # Inhalt je Einheit, z.B. 500 (g) je Packung
     inhalt_einheit = db.Column(db.String(10), default="")  # g | kg | ml | l | Stück
 
+class HaTodoZuordnung(db.Model):
+    """Abgleich mit einer To-do-Liste in Home Assistant: welcher App-Eintrag welchem HA-Eintrag (uid)
+    entspricht und welcher Stand zuletzt abgeglichen wurde (für den 3-Wege-Vergleich: was hat sich
+    seitdem in der App, was in HA geändert). Eintrag weg = in der App gelöscht, uid weg = in HA gelöscht."""
+    id = db.Column(db.Integer, primary_key=True)
+    eintrag_id = db.Column(db.Integer, nullable=False, unique=True)
+    uid = db.Column(db.String(100), nullable=False)
+    erledigt_stand = db.Column(db.Boolean, default=False)
+    text_stand = db.Column(db.String(200), default="")
+
 class EinkaufsListe(db.Model):
     """Eine benannte Einkaufsliste (z.B. 'Edeka', 'Aldi')."""
     id = db.Column(db.Integer, primary_key=True)
@@ -198,6 +208,9 @@ class Einstellungen(db.Model):
     timer_text = db.Column(db.String(200), default="")      # Nachrichten-Vorlage, "" = Standard
     mindest_auto_liste = db.Column(db.Boolean, default=False)  # unter Mindestmenge → automatisch auf die Liste
     scan_liste_id = db.Column(db.Integer, nullable=True)       # Ziel-Liste für Scans/Automatik, None = älteste
+    ha_todo_entity = db.Column(db.String(100), default="")     # todo.* zum Abgleich, "" = aus
+    ha_todo_liste_id = db.Column(db.Integer, nullable=True)     # abgeglichene App-Liste, None = wie Scans
+    ha_todo_einbuchen = db.Column(db.Boolean, default=False)    # in HA abgehakt → verknüpftes Produkt einbuchen
 
 class Stammdaten(db.Model):
     """Verwaltbare Listen: Lagerorte, Kategorien, Einheiten (typ + name)."""
@@ -4739,6 +4752,15 @@ def einstellungen():
             s.timer_notify = dienst
         if "timer_text" in request.form:
             s.timer_text = request.form.get("timer_text", "").strip()[:200]
+        if "ha_todo_einstellungen" in request.form:
+            ent = request.form.get("ha_todo_entity", "").strip().lower()
+            ent = ent if HA_TODO_ENTITY_RE.match(ent) else ""
+            lid = request.form.get("ha_todo_liste_id", type=int)
+            lid = lid if lid and EinkaufsListe.query.get(lid) else None
+            if ent != (s.ha_todo_entity or "") or lid != s.ha_todo_liste_id:
+                ha_todo_zuordnungen_zuruecksetzen()  # andere Liste → von vorn zuordnen
+            s.ha_todo_entity, s.ha_todo_liste_id = ent, lid
+            s.ha_todo_einbuchen = bool(request.form.get("ha_todo_einbuchen"))
         if "scan_einstellungen" in request.form:  # Checkbox fehlt im POST, wenn sie aus ist
             s.mindest_auto_liste = bool(request.form.get("mindest_auto_liste"))
             liste_id = request.form.get("scan_liste_id", type=int)
@@ -4757,7 +4779,8 @@ def einstellungen():
     return render_template("einstellungen.html",
         settings=s, einkauf_count=einkauf_count, kalender=kalender,
         notify_dienste=notify_dienste, verwaltung=verwaltung,
-        listen=listen, scan_status=SCAN_STATUS, im_ha=bool(os.environ.get("SUPERVISOR_TOKEN")))
+        listen=listen, scan_status=SCAN_STATUS, im_ha=bool(os.environ.get("SUPERVISOR_TOKEN")),
+        ha_todo=ha_todo_listen(), ha_todo_status=HA_TODO_STATUS)
 
 # ── HA Kalender Integration ───────────────────────────────────────────────────
 
@@ -5241,6 +5264,7 @@ def scan_event_annehmen(daten):
     SCAN_STATUS["letzter"] = {"zeit": datetime.now().strftime("%d.%m. %H:%M"), "modus": modus,
                               "status": erg["status"], "meldung": erg["meldung"]}
     ha_event_feuern(SCAN_ERGEBNIS_EVENT, erg)
+    ha_todo_anstossen()  # Scan kann die Einkaufsliste geändert haben
     return erg
 
 def _scan_ws_verbinden(token, url):
@@ -5313,6 +5337,289 @@ def scan_listener_starten():
     t = threading.Thread(target=_scan_listener_schleife, args=(token,), daemon=True, name="scan-listener")
     t.start()
     return t
+
+# ── Abgleich der Einkaufsliste mit einer To-do-Liste in Home Assistant (#7) ────
+# Die App-Liste ist führend, die HA-To-do-Liste ihr Spiegel – Änderungen auf beiden Seiten kommen an:
+#   App → HA: neue/geänderte/erledigte/gelöschte Einträge
+#   HA → App: abgehakt (optional einbuchen), wieder geöffnet, umbenannt, gelöscht, neu hinzugefügt
+#             (z. B. per Sprachassistent „Milch auf die Einkaufsliste“)
+# Ein Hintergrund-Thread gleicht ab, sobald sich in der App etwas ändert (nach jedem POST, nach Scans)
+# oder HA eine Änderung meldet (Websocket todo/item/subscribe) – und zur Sicherheit alle 5 Minuten.
+
+HA_TODO_NOETIG = 1 | 2 | 4  # TodoListEntityFeature: CREATE_TODO_ITEM, DELETE_TODO_ITEM, UPDATE_TODO_ITEM
+HA_TODO_ENTITY_RE = re.compile(r"^todo\.[a-z0-9_]{1,100}$")
+HA_TODO_STATUS = {"verbunden": False, "zeit": None, "fehler": None, "aenderungen": 0}
+_ha_todo_anstoss = threading.Event()
+_ha_todo_lock = threading.Lock()
+_MASS_EINHEITEN = {"g", "kg", "mg", "ml", "l", "cl", "dl"}
+
+def ha_todo_listen():
+    """To-do-Listen der jeweiligen HA, die anlegen, ändern und löschen können – live gelesen."""
+    api, hdr = _ha_api()
+    if not api:
+        return []
+    try:
+        r = requests.get(f"{api}/states", headers=hdr, timeout=(3, 7))
+        r.raise_for_status()
+        return sorted([
+            {"entity_id": s["entity_id"],
+             "name": s.get("attributes", {}).get("friendly_name", s["entity_id"])}
+            for s in r.json()
+            if s["entity_id"].startswith("todo.")
+            and (int(s.get("attributes", {}).get("supported_features") or 0) & HA_TODO_NOETIG) == HA_TODO_NOETIG
+        ], key=lambda d: d["name"].lower())
+    except Exception as e:
+        print(f"HA To-do-Listen Fehler: {e}", flush=True)
+        return []
+
+def ha_todo_anstossen():
+    """Abgleich bald ausführen (der Hintergrund-Thread fasst mehrere Anstöße zusammen)."""
+    _ha_todo_anstoss.set()
+
+def ha_todo_text(e):
+    """So steht ein App-Eintrag in HA: „Milch“, „Milch (2 Packung)“, „Mehl (1 kg)“ – die Menge nur,
+    wenn sie etwas aussagt (nicht bei 1 Stück/Packung …). Nicht jede To-do-Liste hat ein Beschreibungsfeld
+    (die Einkaufsliste von HA z. B. nicht), darum steht die Menge im Text."""
+    menge, einheit = e.menge or 1, (e.einheit or "").strip()
+    if menge == 1 and einheit.lower() not in _MASS_EINHEITEN:
+        return e.name[:200]
+    return f"{e.name} ({zahl_de(menge, 3)} {einheit})".replace(" )", ")")[:200]
+
+_HA_TODO_MENGE_RE = re.compile(r"^(.*?)\s*\((\d+(?:[.,]\d+)?)\s*([^()]*)\)\s*$")
+
+def ha_todo_text_lesen(text):
+    """Umkehrung von ha_todo_text(): (Name, Menge oder None, Einheit oder None)."""
+    text = (text or "").strip()
+    m = _HA_TODO_MENGE_RE.match(text)
+    if m and m.group(1).strip():
+        return m.group(1).strip()[:100], float(m.group(2).replace(",", ".")), (m.group(3).strip()[:20] or None)
+    return text[:100], None, None
+
+def _ha_todo_dienst(dienst, daten, antwort=False):
+    """Ruft todo.<dienst> in HA auf. Wirft bei Fehlern."""
+    api, hdr = _ha_api()
+    url = f"{api}/services/todo/{dienst}" + ("?return_response" if antwort else "")
+    r = requests.post(url, headers=hdr, json=daten, timeout=(3, 15))
+    r.raise_for_status()
+    return r.json() if antwort else None
+
+def ha_todo_eintraege(entity_id):
+    """Alle Einträge der HA-Liste: [{uid, summary, status}, …]. Wirft bei Fehlern – dann darf NICHT
+    abgeglichen werden (sonst sähe eine nicht erreichbare Liste aus wie eine leere)."""
+    antwort = _ha_todo_dienst("get_items", {"entity_id": entity_id}, antwort=True)
+    eintraege = ((antwort.get("service_response") or {}).get(entity_id) or {}).get("items")
+    if not isinstance(eintraege, list):
+        raise RuntimeError("unerwartete Antwort von todo.get_items")
+    return [i for i in eintraege if isinstance(i, dict) and i.get("uid")]
+
+def _ha_todo_abhaken(e, einbuchen):
+    """In HA abgehakt → in der App erledigt; auf Wunsch einbuchen, aber nur fest verknüpfte Einträge
+    (Freitext wird nie automatisch gebucht)."""
+    e.erledigt = True
+    if einbuchen and e.produkt_id and not e.in_bestand:
+        eintrag_in_bestand(e)
+
+def ha_todo_abgleich_einmal():
+    """Ein Abgleich-Durchlauf (braucht einen App-Kontext). Gibt die Zahl der Änderungen zurück."""
+    s = get_settings()
+    ent = (s.ha_todo_entity or "").strip()
+    if not ent or not _ha_api()[0]:
+        return 0
+    with _ha_todo_lock:
+        liste = standard_einkaufsliste(s.ha_todo_liste_id or s.scan_liste_id)
+        ha_items = ha_todo_eintraege(ent)
+        nach_uid = {i["uid"]: i for i in ha_items}
+        eintraege = {e.id: e for e in Einkaufsliste.query.filter_by(liste_id=liste.id).all()}
+        zuordnungen = HaTodoZuordnung.query.all()
+        zugeordnet_e = {z.eintrag_id for z in zuordnungen}
+        zugeordnet_u = {z.uid for z in zuordnungen}
+        aenderungen = 0
+
+        # 1) bekannte Paare: Löschungen, Erledigt-Status und Text in beide Richtungen
+        for z in zuordnungen:
+            e, h = eintraege.get(z.eintrag_id), nach_uid.get(z.uid)
+            if e is None and h is None:
+                db.session.delete(z)
+                continue
+            if e is None:                       # in der App gelöscht (oder auf andere Liste verschoben)
+                _ha_todo_dienst("remove_item", {"entity_id": ent, "item": [z.uid]})
+                db.session.delete(z); aenderungen += 1
+                continue
+            if h is None:                       # in HA gelöscht
+                db.session.delete(e); db.session.delete(z); aenderungen += 1
+                continue
+            ha_erledigt = h.get("status") == "completed"
+            if ha_erledigt != z.erledigt_stand:          # in HA abgehakt / wieder geöffnet
+                if ha_erledigt and not e.erledigt:
+                    _ha_todo_abhaken(e, s.ha_todo_einbuchen)
+                elif not ha_erledigt and e.erledigt:
+                    e.erledigt = False
+                z.erledigt_stand = ha_erledigt; aenderungen += 1
+            elif bool(e.erledigt) != z.erledigt_stand:   # in der App abgehakt / zurückgenommen
+                _ha_todo_dienst("update_item", {"entity_id": ent, "item": z.uid,
+                                                "status": "completed" if e.erledigt else "needs_action"})
+                z.erledigt_stand = bool(e.erledigt); aenderungen += 1
+            soll = ha_todo_text(e)
+            if (h.get("summary") or "") != z.text_stand:  # in HA umbenannt
+                name, menge, einheit = ha_todo_text_lesen(h.get("summary"))
+                if name and _einkauf_name_schluessel(name) != _einkauf_name_schluessel(e.name):
+                    e.name = name
+                    e.produkt_id = None          # neuer Name → Verknüpfung neu bestimmen
+                    p = produkt_fuer_eintrag(e)
+                    e.produkt_id = p.id if p else None
+                if menge:
+                    e.menge, e.einheit = menge, (einheit or e.einheit)
+                z.text_stand = h.get("summary") or ""
+                soll = ha_todo_text(e)
+                aenderungen += 1
+            if soll != z.text_stand:                      # in der App geändert (oder Text normalisieren)
+                _ha_todo_dienst("update_item", {"entity_id": ent, "item": z.uid, "rename": soll})
+                z.text_stand = soll; aenderungen += 1
+
+        # 2) neue offene HA-Einträge: zu einem gleichnamigen offenen App-Eintrag ohne Partner legen,
+        #    sonst in der App anlegen (z. B. per Sprachassistent hinzugefügt). Erledigte neue ignorieren.
+        offen_ohne = [e for e in eintraege.values() if e.id not in zugeordnet_e and not e.erledigt]
+        for h in ha_items:
+            if h["uid"] in zugeordnet_u or h.get("status") == "completed":
+                continue
+            name, menge, einheit = ha_todo_text_lesen(h.get("summary"))
+            if not name:
+                continue
+            e = next((x for x in offen_ohne
+                      if _einkauf_name_schluessel(x.name) == _einkauf_name_schluessel(name)), None)
+            if e:
+                offen_ohne.remove(e)
+            else:
+                e = Einkaufsliste(liste_id=liste.id, name=name, menge=menge or 1, einheit=einheit or "Stück")
+                p = produkt_fuer_eintrag(e)
+                if p:
+                    e.produkt_id = p.id
+                    if not einheit:
+                        e.einheit = p.einheit or e.einheit
+                db.session.add(e)
+                db.session.flush()
+            db.session.add(HaTodoZuordnung(eintrag_id=e.id, uid=h["uid"], erledigt_stand=False,
+                                           text_stand=h.get("summary") or ""))
+            zugeordnet_u.add(h["uid"]); aenderungen += 1
+
+        # 3) offene App-Einträge ohne Partner nach HA schicken. todo.add_item liefert keine uid –
+        #    danach neu lesen und die neuen Einträge über ihren Text zuordnen.
+        if offen_ohne:
+            vorher = set(nach_uid)
+            for e in offen_ohne:
+                _ha_todo_dienst("add_item", {"entity_id": ent, "item": ha_todo_text(e)})
+            neu = [i for i in ha_todo_eintraege(ent) if i["uid"] not in vorher and i["uid"] not in zugeordnet_u]
+            for e in offen_ohne:
+                text = ha_todo_text(e)
+                h = next((i for i in neu if (i.get("summary") or "") == text), None)
+                if h:
+                    neu.remove(h)
+                    db.session.add(HaTodoZuordnung(eintrag_id=e.id, uid=h["uid"], erledigt_stand=False,
+                                                   text_stand=text))
+                    aenderungen += 1
+        db.session.commit()
+        return aenderungen
+
+def ha_todo_zuordnungen_zuruecksetzen():
+    """Nach dem Umstellen von Liste oder To-do-Liste von vorn zuordnen (Einträge bleiben, wo sie sind)."""
+    HaTodoZuordnung.query.delete()
+    db.session.commit()
+
+def _ha_todo_arbeiter(stopp=None):
+    """Hintergrund-Thread: gleicht ab, wenn angestoßen – sonst alle 5 Minuten."""
+    while not (stopp and stopp.is_set()):
+        _ha_todo_anstoss.wait(300)
+        _ha_todo_anstoss.clear()
+        time.sleep(1)  # kurz sammeln: mehrere Änderungen hintereinander = ein Durchlauf
+        _ha_todo_anstoss.clear()
+        try:
+            with app.app_context():
+                n = ha_todo_abgleich_einmal()
+                HA_TODO_STATUS.update(zeit=datetime.now().strftime("%d.%m. %H:%M"), fehler=None)
+                if n:
+                    HA_TODO_STATUS["aenderungen"] += n
+                    print(f"HA-Einkaufsliste: {n} Änderung(en) abgeglichen", flush=True)
+        except Exception as e:
+            try:
+                with app.app_context():
+                    db.session.rollback()
+            except Exception:
+                pass
+            HA_TODO_STATUS["fehler"] = str(e)[:200]
+            print(f"HA-Einkaufsliste: Abgleich fehlgeschlagen ({e})", flush=True)
+
+def _ha_todo_entity_lesen():
+    with app.app_context():
+        return (get_settings().ha_todo_entity or "").strip()
+
+def _ha_todo_lauscher(token, url="ws://supervisor/core/websocket", stopp=None):
+    """Meldet sich per Websocket für Änderungen der gewählten HA-Liste an (todo/item/subscribe) und
+    stößt bei jeder Änderung den Abgleich an. Wechselt die Liste in den Einstellungen, wird neu
+    abonniert; nach HA-Neustarts wird neu verbunden."""
+    import websocket
+    pause = 5
+    while not (stopp and stopp.is_set()):
+        ent = _ha_todo_entity_lesen()
+        if not ent:
+            HA_TODO_STATUS["verbunden"] = False
+            (stopp.wait if stopp else time.sleep)(10)
+            continue
+        ws = None
+        try:
+            ws = websocket.create_connection(url, timeout=10)
+            erste = json.loads(ws.recv())
+            if erste.get("type") == "auth_required":
+                ws.send(json.dumps({"type": "auth", "access_token": token}))
+                if json.loads(ws.recv()).get("type") != "auth_ok":
+                    raise RuntimeError("Anmeldung fehlgeschlagen")
+            ws.send(json.dumps({"id": 1, "type": "todo/item/subscribe", "entity_id": ent}))
+            ws.settimeout(30)
+            HA_TODO_STATUS["verbunden"] = True
+            pause = 5
+            ha_todo_anstossen()  # beim (Wieder-)Verbinden einmal komplett abgleichen
+            naechste_id, offener_ping = 2, False
+            while not (stopp and stopp.is_set()):
+                try:
+                    nachricht = json.loads(ws.recv())
+                except websocket.WebSocketTimeoutException:
+                    if offener_ping:
+                        raise RuntimeError("keine Antwort auf ping")
+                    if _ha_todo_entity_lesen() != ent:
+                        break  # Liste gewechselt → neu abonnieren
+                    ws.send(json.dumps({"id": naechste_id, "type": "ping"}))
+                    naechste_id, offener_ping = naechste_id + 1, True
+                    continue
+                offener_ping = False
+                if nachricht.get("type") == "result" and nachricht.get("id") == 1 and not nachricht.get("success"):
+                    raise RuntimeError(f"Abonnieren fehlgeschlagen: {nachricht.get('error')}")
+                if nachricht.get("type") == "event":
+                    ha_todo_anstossen()
+        except Exception as e:
+            if not (stopp and stopp.is_set()):
+                print(f"HA-Einkaufsliste: Verbindung weg ({e}) – neuer Versuch in {pause} s", flush=True)
+            (stopp.wait if stopp else time.sleep)(pause)
+            pause = min(pause * 2, 60)
+        finally:
+            HA_TODO_STATUS["verbunden"] = False
+            if ws:
+                try: ws.close()
+                except Exception: pass
+
+def ha_todo_starten():
+    """Startet Abgleich-Thread und Lauscher (nur innerhalb von Home Assistant)."""
+    token = os.environ.get("SUPERVISOR_TOKEN", "")
+    if not token:
+        return None
+    threading.Thread(target=_ha_todo_arbeiter, daemon=True, name="ha-todo-abgleich").start()
+    threading.Thread(target=_ha_todo_lauscher, args=(token,), daemon=True, name="ha-todo-lauscher").start()
+    return True
+
+@app.after_request
+def ha_todo_nach_aenderung(resp):
+    """Nach jeder Änderung in der App (POST) den Abgleich anstoßen – billig, falls er aus ist."""
+    if request.method == "POST" and os.environ.get("SUPERVISOR_TOKEN"):
+        ha_todo_anstossen()
+    return resp
 
 def ha_sensoren_aktualisieren():
     """Schreibt Vorrats-Statistiken als Sensoren in Home Assistant."""
@@ -5522,6 +5829,9 @@ def db_migrieren():
             ("timer_text", "VARCHAR(200) DEFAULT ''"),
             ("mindest_auto_liste", "BOOLEAN DEFAULT 0"),
             ("scan_liste_id", "INTEGER"),
+            ("ha_todo_entity", "VARCHAR(100) DEFAULT ''"),
+            ("ha_todo_liste_id", "INTEGER"),
+            ("ha_todo_einbuchen", "BOOLEAN DEFAULT 0"),
         ]:
             if tabelle_existiert("einstellungen") and not spalte_existiert("einstellungen", spalte):
                 cur.execute(f"ALTER TABLE einstellungen ADD COLUMN {spalte} {typ}")
@@ -5640,6 +5950,7 @@ if __name__ == "__main__":
         db.engine.dispose()
     ha_sensoren_aktualisieren()
     scan_listener_starten()
+    ha_todo_starten()
     # threaded=True: mehrere Anfragen gleichzeitig – sonst blockiert ein langsamer
     # Request (z.B. HA-Kalender-Aufruf) das ganze Add-on → 503 bei anderen Seiten
     app.run(host="0.0.0.0", port=5000, debug=False, threaded=True)

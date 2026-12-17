@@ -93,7 +93,11 @@ RezeptZutat: id, rezept_id, name, menge, einheit
 Einstellungen: id, sprache, waehrung, theme (light|dark|ha|glas – THEMES), farbe (FARBEN), kalender_entity,
                timer_notify (notify-Dienst, "" = keiner), timer_text (Vorlage, "" = Standard),
                mindest_auto_liste (Bool) – unter Mindestmenge beim Ausbuchen automatisch auf die Liste,
-               scan_liste_id (None = älteste Liste) – Ziel-Liste für Scans und automatische Einträge
+               scan_liste_id (None = älteste Liste) – Ziel-Liste für Scans und automatische Einträge,
+               ha_todo_entity ("" = aus), ha_todo_liste_id (None = wie scan_liste_id), ha_todo_einbuchen (Bool)
+
+HaTodoZuordnung: id, eintrag_id (UNIQUE, Einkaufsliste.id), uid (HA-To-do-uid), erledigt_stand, text_stand –
+               zuletzt abgeglichener Stand für den 3-Wege-Vergleich (#7)
 
 Stammdaten: id, typ (lagerort/kategorie/einheit), name, ist_frost
             (UNIQUE: typ + name) – verwaltbare Listen
@@ -326,6 +330,13 @@ Werte werden per direktem SQL gespeichert/geladen (nicht ORM).
   anlegen). Mehrere Zeilen mit demselben Barcode: scan_reihenfolge() – EINE Stelle, auch für den Scan in
   der App (api_barcode): Bestand zuerst, Eingefrorenes/Eingekochtes/Gefrierfach-Lagerort zuletzt, dann
   frühestes MHD; bestand/mindestmenge im Ergebnis über gruppe_bestand() je Produkt.
+- Abgleich Einkaufsliste ↔ HA-To-do (#7): ha_todo_abgleich_einmal() vergleicht App-Liste, HA-Einträge
+  (todo.get_items) und HaTodoZuordnung (letzter Stand): Seite mit Abweichung vom Stand hat geändert und
+  gewinnt; Eintrag weg = dort gelöscht. Neue HA-Einträge → App (gleicher Name wird zusammengelegt), neue
+  App-Einträge → todo.add_item, danach neu lesen und per Text zuordnen (add_item liefert keine uid).
+  get_items-Fehler → Abbruch ohne Löschen. Text in HA: ha_todo_text() / ha_todo_text_lesen() („Milch
+  (2 Packung)“). Anstoß: after_request bei POST, nach Scans, Websocket todo/item/subscribe
+  (_ha_todo_lauscher), sonst alle 5 Min (_ha_todo_arbeiter). Einstellungswechsel → Zuordnungen zurücksetzen.
 - „Unter Mindestmenge → Einkaufsliste“: EINE Stelle mindestmenge_auf_liste(p, liste, ueberall) für
   „⚡ Auto“, Scan „aus“ und ➖ (nachkauf_pruefen() prüft die Einstellung mindest_auto_liste), gerechnet
   wie unter_mindest_gruppen() über alle MHD-Zeilen (gruppe_zeilen()/gruppe_bestand());

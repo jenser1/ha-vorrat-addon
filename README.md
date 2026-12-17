@@ -43,6 +43,7 @@ https://github.com/user-attachments/assets/2beb3bbe-1006-4bad-8492-f8aa60174484
 - Erledigte Artikel automatisch in den Vorrat buchen – Einträge merken sich ihr Produkt; passt ein Eintrag zu keinem Produkt, wählst du beim Einbuchen per 🔗 ein vorhandenes oder legst ein neues an
 - Auto-Befüllung aus Produkten unter Mindestmenge – per Knopf oder automatisch beim Ausbuchen (Einstellung)
 - **Einkaufsliste per Scan** – leere Packung mit 📷 scannen → steht auf der Liste; im Laden mit „📷 Abhaken“ jede Packung abhaken, zu Hause mit „📦 Alle buchen“ einbuchen
+- **Abgleich mit einer To-do-Liste in Home Assistant** – im Laden in der HA-App abhaken, per Sprachassistent ergänzen ([siehe unten](#-einkaufsliste-in-home-assistant))
 - **Scanner über Home Assistant** – ESP32- oder USB-Scanner bucht aus, ein oder auf die Liste, ohne Handy ([siehe unten](#-scanner-über-home-assistant))
 
 ### 📖 Rezepte
@@ -319,6 +320,28 @@ actions:
       message: "{{ trigger.event.data.meldung_kurz }}"
 ```
 Statt einer Ansage geht genauso eine LED oder ein Piepton am Scanner: `trigger.event.data.status` ist `ok`, `unbekannt` oder `fehler`.
+
+---
+
+## 🔄 Einkaufsliste in Home Assistant
+
+Eine Einkaufsliste der App lässt sich in eine **To-do-Liste von Home Assistant** spiegeln – z. B. die eingebaute *Einkaufsliste* oder eine *Lokale To-do-Liste*. Dann kannst du im Laden in der Home-Assistant-App abhaken oder per Sprachassistent sagen *„Füge Milch zur Einkaufsliste hinzu"*.
+
+**Einrichten:** *Einstellungen → „🔄 Einkaufsliste mit Home Assistant abgleichen"*: To-do-Liste wählen (zur Auswahl stehen die Listen deiner HA, in denen man anlegen, ändern und löschen kann), dazu die Liste der App und ob Abgehaktes gleich in den Vorrat gebucht werden soll.
+
+**Was abgeglichen wird** – die App bleibt die führende Liste, Änderungen kommen aber in beide Richtungen an:
+
+| In der App … | In Home Assistant … |
+|---|---|
+| Eintrag hinzugefügt (auch per Scan oder „⚡ Auto") → erscheint in HA | Eintrag hinzugefügt (z. B. per Sprache) → erscheint in der App, mit dem Produkt gleichen Namens verknüpft |
+| abgehakt / zurückgenommen → in HA ebenso | abgehakt → in der App erledigt; auf Wunsch eingebucht (nur mit Produkt verknüpfte Einträge) |
+| Menge oder Name geändert → Text in HA angepasst | umbenannt, auch mit Menge wie „Eier (10 Stück)" → in der App übernommen |
+| gelöscht oder „Erledigte löschen" → in HA weg | gelöscht → in der App weg |
+
+- In HA steht die Menge im Text, z. B. *„Milch (2 Packung)"* oder *„Mehl (1 kg)"* – bei 1 Stück/Packung nur der Name. (Die eingebaute Einkaufsliste von HA hat kein Feld für eine Beschreibung.)
+- Beim **ersten Abgleich** kommen offene Einträge der HA-Liste in die App; gleichnamige Einträge werden zusammengelegt, bereits abgehakte HA-Einträge bleiben außen vor.
+- Wechselst du Liste oder To-do-Liste, wird neu zugeordnet; Einträge auf der vorherigen To-do-Liste bleiben dort stehen.
+- Ist Home Assistant gerade nicht erreichbar, wird nichts gelöscht – der Abgleich läuft beim nächsten Mal nach.
 
 ---
 

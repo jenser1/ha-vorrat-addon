@@ -1,5 +1,14 @@
 # Changelog
 
+## Nächste Version
+
+### 🔄 Einkaufsliste in Home Assistant
+- Eine Einkaufsliste der App lässt sich mit einer To-do-Liste von Home Assistant abgleichen (z. B. die eingebaute Einkaufsliste) – einstellbar unter Einstellungen, die Auswahl kommt live aus der eigenen HA
+- Die App bleibt führend, Änderungen kommen aber in beide Richtungen an: hinzufügen, abhaken, wieder öffnen, umbenennen (auch mit Menge wie „Eier (10 Stück)“), löschen
+- In HA abgehakt kann auf Wunsch gleich in den Vorrat buchen – nur Einträge, die mit einem Produkt verknüpft sind; Freitext wird nur abgehakt
+- Per Sprachassistent in HA hinzugefügte Einträge erscheinen in der App und werden mit dem Produkt gleichen Namens verknüpft
+- Abgeglichen wird sofort nach Änderungen auf beiden Seiten (HA meldet Änderungen per Websocket) und zur Sicherheit alle 5 Minuten; ist HA nicht erreichbar, wird nichts gelöscht
+
 ## 2.0.6
 
 ### 📷 Scanner über Home Assistant

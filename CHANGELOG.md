@@ -1,6 +1,6 @@
 # Changelog
 
-## Nächste Version
+## 2.1.0
 
 ### 🔄 Einkaufslisten in Home Assistant
 - Jede Einkaufsliste der App lässt sich mit einer eigenen To-do-Liste von Home Assistant abgleichen, z. B. „Edeka“ mit der eingebauten Einkaufsliste und „Aldi“ mit einer Liste „Aldi“ – einstellbar unter Einstellungen, die Auswahl kommt live aus der eigenen HA (weitere To-do-Listen legt man in HA z. B. mit „Lokale To-do-Liste“ an)

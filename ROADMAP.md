@@ -16,6 +16,18 @@ wünscht.
 
 ## ✅ Schon da
 
+### Neu in Version 2.1.0
+
+- **Scan-Station** – eine eigene Seite fürs Küchen-Tablet mit Handscanner oder Handykamera: Einbuchen, Ausbuchen
+  oder „auf die Einkaufsliste“ wählen, danach bucht jeder Scan sofort, ohne Klick
+- **Fester Modus je Scanner** – z. B. der Handscanner bucht immer aus, das Handy immer ein; ein ESP32-Scanner mit
+  festem Modus bucht ganz ohne Automation in Home Assistant
+- **Einkaufslisten in Home Assistant** – jede Einkaufsliste als eigene To-do-Liste: im Laden in der
+  Home-Assistant-App abhaken, per Sprachassistent ergänzen, auf Wunsch gleich einbuchen
+
+Der Abgleich mit den To-do-Listen von Home Assistant ist ein Beitrag von [@Wambo86](https://github.com/Wambo86) –
+danke!
+
 ### Neu in Version 2.0.6
 
 - **Scanner direkt an Home Assistant** – ein ESP32 mit Scanner-Modul (ESPHome) oder ein USB-Scanner bucht aus,
@@ -69,19 +81,17 @@ MHD, Rezept-Import und Lesbarkeit sind Beiträge von [@redfox1921](https://githu
 
 ### 📷 Barcode-Scan ausbauen
 
-1. **Scan-Station** – eine eigene Seite fürs Küchen-Tablet mit Handscanner oder Handykamera: umschaltbar zwischen
-   Einbuchen, Ausbuchen und „auf die Einkaufsliste“, jeder Scan bucht sofort, ohne Klick
-2. **Mehrere Barcodes pro Produkt** – z. B. verschiedene Marken für dasselbe Produkt
+1. **Mehrere Barcodes pro Produkt** – z. B. verschiedene Marken für dasselbe Produkt
 
 ### 🔧 Pflege
 
-3. **Übersetzungen & Sicherheit** – Scan-Texte auf Englisch, Französisch und Spanisch; Produktbilder beim
+2. **Übersetzungen & Sicherheit** – Scan-Texte auf Englisch, Französisch und Spanisch; Produktbilder beim
    Scan nur noch direkt von Open Food Facts laden; den Scanner der Home-Assistant-App bei jedem größeren
    HA-Update prüfen
 
 ### 🧊 Zum Schluss: Eingefrorenes & Eingekochtes – Behälter mit QR-Code
 
-4. **Nie wieder rätseln, was in der Dose im Gefrierschrank steckt:**
+3. **Nie wieder rätseln, was in der Dose im Gefrierschrank steckt:**
    - **Behälter mit festem Code** – Dosen und Gläser bekommen einen QR-Code: als Aufkleber aus der App oder
      den Code, den manche Hersteller schon in den Deckel drucken
    - **Scannen zeigt den Inhalt** – was drin ist, seit wann und bis wann es hält; mit einem Tipp ausbuchen

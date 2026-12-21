@@ -6,8 +6,8 @@ Nur die aktuellste Version wird mit Sicherheitsupdates versorgt:
 
 | Version | Unterstützt |
 |---------|-------------|
-| 2.0.x   | ✅ Ja       |
-| < 2.0   | ❌ Nein     |
+| 2.1.x   | ✅ Ja       |
+| < 2.1   | ❌ Nein     |
 
 ## Sicherheitslücke melden
 

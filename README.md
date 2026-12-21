@@ -592,7 +592,36 @@ Hier stehen die **aktuelle und die vorherige Version**. Alle älteren Versionen 
 Version schon fertig ist – stehen in der **[CHANGELOG.md](CHANGELOG.md)**.
 Home Assistant zeigt beim Update der App automatisch die neuen Einträge an.
 
-### 2.0.6 – aktuelle Version
+### 2.1.0 – aktuelle Version
+
+#### 🔄 Einkaufslisten in Home Assistant
+- Jede Einkaufsliste der App lässt sich mit einer eigenen To-do-Liste von Home Assistant abgleichen, z. B. „Edeka“ mit der eingebauten Einkaufsliste und „Aldi“ mit einer Liste „Aldi“ – einstellbar unter Einstellungen, die Auswahl kommt live aus der eigenen HA (weitere To-do-Listen legt man in HA z. B. mit „Lokale To-do-Liste“ an)
+- Die App bleibt führend, Änderungen kommen aber in beide Richtungen an: hinzufügen, abhaken, wieder öffnen, umbenennen (auch mit Menge wie „Eier (10 Stück)“), löschen
+- In HA abgehakt kann auf Wunsch gleich in den Vorrat buchen – nur Einträge, die mit einem Produkt verknüpft sind; Freitext wird nur abgehakt
+- Per Sprachassistent in HA hinzugefügte Einträge erscheinen in der App und werden mit dem Produkt gleichen Namens verknüpft
+- Abgeglichen wird sofort nach Änderungen auf beiden Seiten (HA meldet Änderungen per Websocket) und zur Sicherheit alle 5 Minuten; ist HA nicht erreichbar, wird nichts gelöscht
+- Im Laden in HA abgehakt und dort „Abgehakte entfernen“ getippt: Noch nicht eingebuchte Einträge bleiben in der App stehen – fürs Einbuchen zu Hause mit „📦 Alle buchen“
+- Bekommt eine To-do-Liste eine andere Liste der App, zeigt sie danach deren Einträge; die Einträge der bisherigen Liste kommen nicht in die neue. Wird ein Abgleich abgeschaltet, bleiben die Einträge in HA stehen
+- Scanner über Home Assistant und alle Abgleiche teilen sich eine Verbindung zu Home Assistant
+
+🙏 Den Abgleich mit Home Assistant hat [@Wambo86](https://github.com/Wambo86) beigesteuert – danke!
+
+#### 📟 Scan-Station
+- Neue Seite fürs Küchen-Tablet (Seitenleiste bzw. 📟 in der Übersicht): oben den Modus wählen – **📥 Einbuchen**, **📤 Ausbuchen** oder **🛒 Einkaufsliste** –, danach bucht jeder Scan sofort, ohne weiteren Klick
+- **Handscanner:** einfach scannen, auch wenn gerade ein anderer Knopf ausgewählt ist; zwei gleiche Scans hintereinander sind zwei Packungen. Die Bildschirmtastatur bleibt zu, mit ⌨️ lässt sich ein Barcode eintippen
+- **Kamera:** Im Browser bleibt die Kamera offen und bucht jede Packung, die ins Bild kommt; dieselbe Packung zählt erst wieder, wenn sie kurz aus dem Bild war. In der Home-Assistant-App öffnet 📷 deren Scanner für je einen Barcode
+- Großes Ergebnis zum Ablesen im Vorbeigehen, kurzer Piep (abschaltbar) und eine Liste der letzten Scans
+- Unbekannter Barcode: gleich „➕ Neu anlegen“ oder „🔗 Vorhandenem Produkt zuordnen“ – danach wird sofort gebucht. Ist bei g/ml-Produkten die Packungsgröße unbekannt, fragt die Station nach der Menge
+- Gebucht wird genau wie beim Scanner über Home Assistant (eine Stelle für beides); `?modus=aus` in der Adresse wählt den Modus vor, z. B. für ein Lesezeichen am Tablet. Jedes Gerät merkt sich seinen zuletzt gewählten Modus
+
+#### 📷 Fester Modus je Scanner
+- Unter Einstellungen → „📷 Scanner & Nachkaufen“ bekommt jeder Scanner auf Wunsch einen festen Modus – z. B. der Handscanner bucht immer aus, das Handy immer ein
+- **Scan-Station:** Handscanner (auch eingetippte Barcodes) und Kamera bzw. Scanner der HA-App lassen sich getrennt festlegen. Sind beide fest, verschwinden die Modus-Kacheln; sonst gelten sie für den Weg ohne festen Modus
+- **ESP32-Scanner mit ESPHome** erscheinen nach dem ersten Scan von selbst unter ihrem Gerätenamen (Event `esphome.barcode_scanned`). Mit festem Modus bucht die App direkt – ganz ohne Automation. Ohne festen Modus bucht sie nichts selbst, damit eine vorhandene Automation nicht doppelt zählt
+- **Andere Scanner über Home Assistant** erscheinen, sobald sie im Event `vorrat_scan` eine `quelle` mitschicken (z. B. `Küche`); ein fester Modus gilt dann statt `modus` aus dem Event, die Automation braucht keinen Modus-Helfer mehr
+- Ohne festen Modus bleibt alles wie bisher. Kommt gar kein Modus an, sagt die Rückmeldung, wo er fehlt; `vorrat_scan_ergebnis` enthält dazu `modus_fest`. Nicht mehr gebrauchte Scanner lassen sich mit ✕ aus der Liste nehmen
+
+### 2.0.6 – vorherige Version
 
 #### 📷 Scanner über Home Assistant
 - Neues Event `vorrat_scan`: Ein Scanner an Home Assistant (ESP32 mit ESPHome, USB-Scanner) bucht direkt – Modus `aus` (leer/verbraucht), `ein` (aufgefüllt) oder `liste` (auf die Einkaufsliste), optional mit `menge`
@@ -620,30 +649,3 @@ Home Assistant zeigt beim Update der App automatisch die neuen Einträge an.
 - Scan in der App: Liegt ein Produkt auch in einem als Gefrierfach markierten Lagerort, landet eine frisch gescannte Packung nicht mehr dort, sondern in der frischen Zeile – wie schon bei Eingefrorenem und Eingekochtem
 
 🙏 Den Scanner über Home Assistant und das automatische Nachkaufen hat [@Wambo86](https://github.com/Wambo86) beigesteuert – danke!
-
-### 2.0.5 – vorherige Version
-
-#### 🛒 Einkaufsliste kennt ihr Produkt
-- Einträge auf der Einkaufsliste merken sich jetzt das zugehörige Produkt: über 🛒 in der Übersicht und über „Unter Mindestmenge hinzufügen“ angelegte Einträge sind direkt verknüpft
-- Beim Abhaken mit „in Bestand buchen“, beim Nachbuchen und bei „Alle buchen“ wird in genau dieses Produkt gebucht
-- Bestehende Einträge werden beim Start einmalig mit dem Produkt gleichen Namens verknüpft (gleiche Einheit bevorzugt)
-- Freitext-Einträge ohne Produkt bleiben möglich; wird ein Produkt gelöscht, bleibt sein Listeneintrag als Freitext stehen
-
-#### 📷 Scan-Knopf am Barcode-Feld
-- Auf der Produktseite steht neben dem Feld „Barcode (EAN)“ jetzt ein **📷-Knopf**: Barcode scannen statt abtippen und mit „💾 Speichern“ übernehmen – so bekommen vorhandene Produkte schnell ihren Barcode
-
-#### 🔗 Vorhandenem Produkt zuordnen statt neu anlegen
-- Scan an der Suche: Einen unbekannten Barcode kannst du jetzt mit „🔗 Vorhandenem Produkt zuordnen“ einem Produkt geben, das es schon gibt – z. B. eine andere Mehl-Marke zu „Mehl“. Danach öffnet sich das Produkt
-- „Neues Produkt“: Nach dem Scan gibt es dieselbe Auswahl; danach lässt sich die Packung gleich zubuchen wie bei einem bekannten Barcode
-- Pro Produkt gibt es weiterhin einen Barcode: Hat das Produkt schon einen anderen, fragt die App vorher, ob er ersetzt werden soll
-- Einkaufsliste: Passt ein Eintrag zu keinem Produkt im Vorrat genau, steht darunter „kein passendes Produkt · 🔗 zuordnen“. Beim Einbuchen (✅📦 bzw. 📦) fragt die App, wohin gebucht werden soll – oder legt auf Wunsch wie bisher ein neues Produkt an
-- Ist ein Eintrag mit einem Produkt verknüpft, das anders heißt, zeigt die Liste es an (z. B. „→ Milch 3,5 %“), und die Meldung nach dem Buchen nennt es
-- „Alle buchen“ warnt vorher, welche Einträge als neue Produkte („Nicht zugeordnet“) angelegt würden
-
-#### 🐛 Fehlerbehebungen
-- Einkaufsliste: Ein Doppelklick auf ✅📦 konnte die Menge zweimal in den Vorrat buchen
-- Einkaufsliste: Beim Buchen in den Bestand wurde das Produkt über einen Teil des Namens gesucht – „Milch“ landete so z. B. bei „Hafermilch“. Ohne Verknüpfung zählt jetzt nur noch der ganze Name (Groß-/Kleinschreibung egal)
-- „Alle buchen“: Mehrere erledigte Einträge mit demselben neuen Namen legen nur noch ein Produkt an statt mehrere
-- „Zur Einkaufsliste“ (🛒) in der Übersicht: Enthielt der Ingress-Pfad von Home Assistant eine 0, landete der Eintrag nicht auf der gewählten Liste – jetzt wird gezielt nur die Listen-Nummer in der Adresse ersetzt
-
-🙏 Die Einkaufsliste mit Produkt-Verknüpfung hat [@Wambo86](https://github.com/Wambo86) beigesteuert – danke!

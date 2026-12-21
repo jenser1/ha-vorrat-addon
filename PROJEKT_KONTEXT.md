@@ -46,6 +46,7 @@ ha-vorrat-addon/
         ├── _scanner.html          # Include: Kamerabild, Meldung, Foto-Aufnahme für static/scan.js
         ├── einkauf_uebersicht.html # Einkaufslisten-Übersicht
         ├── einkauf.html           # Einkaufsliste Detail
+        ├── scan_station.html      # Scan-Station: Modus wählen, jeder Scan bucht sofort
         ├── rezepte.html           # Rezeptübersicht
         ├── rezept_detail.html     # Rezept mit Vorrat-Abgleich
         ├── rezept_form.html       # Rezept anlegen/bearbeiten
@@ -71,7 +72,8 @@ Produkt: id, name, menge, einheit, mindestmenge, lagerort,
 ZutatZuordnung: id, begriff (normalisierter Zutatenname, UNIQUE), produkt_name
                 ("" = Zutat nicht aus dem Vorrat prüfen) – gemerkte 🔗-Zuordnung, gilt für alle Rezepte
 
-EinkaufsListe: id, name, erstellt
+EinkaufsListe: id, name, erstellt,
+               ha_todo_entity ("" = kein Abgleich) – abgeglichene To-do-Liste in HA, je To-do-Liste höchstens eine Liste
 
 Einkaufsliste: id, liste_id, name, menge, einheit,
                einzelpreis, erledigt, in_bestand,
@@ -94,10 +96,15 @@ Einstellungen: id, sprache, waehrung, theme (light|dark|ha|glas – THEMES), far
                timer_notify (notify-Dienst, "" = keiner), timer_text (Vorlage, "" = Standard),
                mindest_auto_liste (Bool) – unter Mindestmenge beim Ausbuchen automatisch auf die Liste,
                scan_liste_id (None = älteste Liste) – Ziel-Liste für Scans und automatische Einträge,
-               ha_todo_entity ("" = aus), ha_todo_liste_id (None = wie scan_liste_id), ha_todo_einbuchen (Bool)
+               ha_todo_einbuchen (Bool) – in HA abgehakt → einbuchen, für alle abgeglichenen Listen,
+               scan_modus_hand / scan_modus_kamera ("" = Kachel der Scan-Station, sonst fester Modus je Eingabeweg)
 
-HaTodoZuordnung: id, eintrag_id (UNIQUE, Einkaufsliste.id), uid (HA-To-do-uid), erledigt_stand, text_stand –
-               zuletzt abgeglichener Stand für den 3-Wege-Vergleich (#7)
+HaTodoZuordnung: id, eintrag_id (UNIQUE, Einkaufsliste.id), entity_id (To-do-Liste), uid (HA-To-do-uid),
+               erledigt_stand, text_stand – zuletzt abgeglichener Stand für den 3-Wege-Vergleich (#7)
+
+ScanQuelle: id, name (UNIQUE: quelle aus vorrat_scan bzw. ESPHome-Gerätename), modus ("" = wie gesendet, sonst
+            aus|ein|liste fest), zuletzt, esphome (Bool, über esphome.barcode_scanned gesehen) – Scanner über HA, beim
+            ersten Scan von selbst angelegt (höchstens SCAN_QUELLEN_MAX)
 
 Stammdaten: id, typ (lagerort/kategorie/einheit), name, ist_frost
             (UNIQUE: typ + name) – verwaltbare Listen
@@ -254,8 +261,9 @@ Werte werden per direktem SQL gespeichert/geladen (nicht ORM).
   - Open Food Facts: /produkt/<id>/off-suche (Namenssuche) + /off-import (per Barcode/code)
     openfoodfacts_suche() nutzt search.openfoodfacts.org (Fallback /cgi/search.pl)
 - Barcode-Scan (seit 2.0.0, Grundlage PR #5 von redfox1921) – Scan-Box auf „Neues Produkt“ und 📷-Knopf an der
-  Suche der Übersicht. Scanner für alle Seiten: static/scan.js (`barcodeScanner(beiCode, beiEintippen)`) +
-  Include _scanner.html; die Seiten selbst regeln nur, was mit dem erkannten Code passiert:
+  Suche der Übersicht. Scanner für alle Seiten: static/scan.js (`barcodeScanner(beiCode, beiEintippen,
+  optionen)`) + Include _scanner.html; die Seiten selbst regeln nur, was mit dem erkannten Code passiert.
+  optionen.dauer (Scan-Station): Live-Kamera bleibt offen, ein Code zählt erst wieder nach 2 s außer Bild:
   - Wege: Scanner der Companion-App über den External Bus des HA-Frontends (`bar_code/scan`;
     `window.top.externalBus` wird nur während des Scans umgeleitet – interne, undokumentierte Schnittstelle),
     Live-Kamera (BarcodeDetector, sonst ZXing; nur mit HTTPS), Foto-Scan (ZXing, auch über http://),
@@ -321,22 +329,55 @@ Werte werden per direktem SQL gespeichert/geladen (nicht ORM).
   5-Min-Schleife -> Sensor überlebt HA-Neustarts (REST-States sind sonst flüchtig).
   HA-Helfer _ha_post() mit raise_for_status + Logging. Portabel: notify-Liste live per
   ha_notify_dienste() (/api/services), nichts hartkodiert.
-- Scan-Event (ESP32-/USB-Scanner über HA): Daemon-Thread scan_listener_starten() →
-  _scan_listener_schleife() abonniert per Websocket (ws://supervisor/core/websocket, subscribe_events)
-  das Event vorrat_scan, ping bei Stille, Neuverbindung mit Backoff 5→60 s; SCAN_STATUS für die
-  Einstellungen. scan_event_annehmen(): Entprellung (gleicher Code+Modus < 2 s), quelle wird
-  durchgereicht, feuert vorrat_scan_ergebnis (meldung + meldung_kurz für Ansagen, _kurzname()).
+- Websocket zu HA: EINE Verbindung für alles (Daemon-Thread ha_websocket_starten() → _ha_ws_schleife(),
+  ws://supervisor/core/websocket): Abo id 1 = subscribe_events vorrat_scan, id 2 = esphome.barcode_scanned
+  (ESPHOME_SCAN_EVENT → esphome_scan_annehmen()); dazu je abgeglichener To-do-Liste
+  ein todo/item/subscribe (eigene id; Soll = _ha_todo_entities_lesen() bei jedem Schleifendurchlauf, Änderung
+  in den Einstellungen → unsubscribe_events für weggefallene, subscribe für neue auf derselben Verbindung).
+  HA_TODO_STATUS.abos {entity: bestätigt}, .abo_fehler {entity: Grund} – dann für diese Liste nur 5-Min-Takt.
+  ping bei Stille, Neuverbindung mit Backoff 5→60 s; SCAN_STATUS/HA_TODO_STATUS für die Einstellungen.
+- Scan-Event (ESP32-/USB-Scanner über HA): scan_event_annehmen(): fester Modus der ScanQuelle (quelle) gilt
+  statt modus aus dem Event (modus_fest im Ergebnis), dann Entprellung (gleicher Code+Modus < 2 s); quelle
+  wird durchgereicht und per scan_quelle_merken() mit Zeitpunkt gemerkt (Einstellungen: Felder
+  scan_quelle_<id> im Formular scan_einstellungen, ✕ = POST /einstellungen/scanner/<id>/vergessen in eigenem
+  Formular außerhalb, damit Enter nichts löscht). Feuert vorrat_scan_ergebnis (meldung + meldung_kurz für
+  Ansagen, _kurzname()). esphome_scan_annehmen(): ESPHome-Scanner direkt (barcode + device) – merkt das Gerät
+  (esphome=True); gebucht wird NUR mit festem Modus (über scan_event_annehmen mit quelle = Gerätename), sonst
+  bliebe es bei einer Automation → keine Doppelbuchung; die 2-s-Entprellung fängt Automation + direkt ab.
   scan_verarbeiten(barcode, modus, menge): aus/ein/liste, unbekannter Code → status „unbekannt“ (nichts
   anlegen). Mehrere Zeilen mit demselben Barcode: scan_reihenfolge() – EINE Stelle, auch für den Scan in
   der App (api_barcode): Bestand zuerst, Eingefrorenes/Eingekochtes/Gefrierfach-Lagerort zuletzt, dann
   frühestes MHD; bestand/mindestmenge im Ergebnis über gruppe_bestand() je Produkt.
-- Abgleich Einkaufsliste ↔ HA-To-do (#7): ha_todo_abgleich_einmal() vergleicht App-Liste, HA-Einträge
-  (todo.get_items) und HaTodoZuordnung (letzter Stand): Seite mit Abweichung vom Stand hat geändert und
-  gewinnt; Eintrag weg = dort gelöscht. Neue HA-Einträge → App (gleicher Name wird zusammengelegt), neue
+- Abgleich Einkaufslisten ↔ HA-To-do (#7): je Einkaufsliste höchstens eine To-do-Liste
+  (EinkaufsListe.ha_todo_entity), jede To-do-Liste höchstens einer Einkaufsliste (Einstellungen prüfen das);
+  HaTodoZuordnung.entity_id = To-do-Liste der Zuordnung. ha_todo_abgleich_einmal() räumt Zuordnungen zu nicht
+  mehr zugewiesenen To-do-Listen weg (_ha_todo_zuordnungen_aufraeumen(), Einträge bleiben in HA) und ruft je
+  Liste _ha_todo_liste_abgleichen(); scheitert eine Liste, laufen die anderen weiter, danach RuntimeError mit
+  den Listennamen. Je Liste: App-Einträge, HA-Einträge (todo.get_items) und Zuordnungen dieser To-do-Liste
+  (letzter Stand) vergleichen: Seite mit Abweichung vom Stand hat geändert und gewinnt; Eintrag weg = dort
+  gelöscht (auch: Eintrag gehört nicht mehr zu dieser Liste → aus HA nehmen). Offene Einträge, die noch an
+  einer anderen To-do-Liste hängen (Listen umgestellt/getauscht), warten, bis jene sie freigibt (warten →
+  gleich noch ein Durchlauf). Neue HA-Einträge → App (gleicher Name wird zusammengelegt), neue
   App-Einträge → todo.add_item, danach neu lesen und per Text zuordnen (add_item liefert keine uid).
   get_items-Fehler → Abbruch ohne Löschen. Text in HA: ha_todo_text() / ha_todo_text_lesen() („Milch
-  (2 Packung)“). Anstoß: after_request bei POST, nach Scans, Websocket todo/item/subscribe
-  (_ha_todo_lauscher), sonst alle 5 Min (_ha_todo_arbeiter). Einstellungswechsel → Zuordnungen zurücksetzen.
+  (2 Packung)“). Paar-Abgleich in _ha_todo_paar_abgleichen(). In HA gelöscht, aber in der App erledigt und
+  nicht eingebucht → Eintrag bleibt (nur Zuordnung weg), für „📦 Alle buchen“. Commit nach jedem geänderten
+  Paar und vor den add_item-Aufrufen (keine DB-Schreibsperre während HA-Aufrufen). Anstoß: after_request bei
+  POST, nach Scans, Websocket (_ha_ws_schleife), sonst alle 5 Min (_ha_todo_arbeiter).
+  ha_todo_einstellungen_setzen(s, {liste_id: entity}, einbuchen): unter _ha_todo_lock (wie der Abgleich, der
+  die Zuweisungen erst darin liest); Formularfelder ha_todo_<liste_id>, einbuchen gilt für alle Listen.
+  Zuordnungen bleiben, solange ihre To-do-Liste irgendeiner Liste gehört (bekommt sie eine andere Liste, nimmt
+  deren Abgleich die alten Einträge aus HA heraus, statt sie zu kopieren). Teststand aus PR #14
+  (Einstellungen.ha_todo_entity/ha_todo_liste_id, nie veröffentlicht) übernimmt db_migrieren() an die Liste.
+- Scan-Station (GET /scan-station[?modus=ein|aus|liste], AJAX POST /scan-station/scan mit code, modus, weg, menge):
+  nutzt scan_verarbeiten() wie das Scan-Event, aber ohne Entprellung (zwei Scans = zwei Packungen) und ohne
+  vorrat_scan_ergebnis; Antwort + url/neu_url + modus_fest. weg = hand (Tastatur/Handscanner) | kamera (Kamera,
+  Scanner der HA-App): scan_station_fest() aus Einstellungen.scan_modus_hand/_kamera schlägt den Kachel-Modus
+  (Server entscheidet; Nachbuchen nach Menge/Zuordnen schickt keinen weg, sondern den Modus des ersten Versuchs).
+  Beide fest → Kacheln ausgeblendet. menge_noetig im Ergebnis (g/ml ohne Packungsgröße) → Station
+  fragt die Menge nach. Handscanner: keydown-Handler (Capture) leitet Ziffern ins Barcode-Feld, auch wenn der
+  Fokus woanders liegt; ein reiner Barcode + Enter in einem anderen Feld (Menge, Produktsuche) gilt als Scan.
+  Scans laufen nacheinander (Promise-Kette), Modus/Ton in localStorage, Verlauf in sessionStorage.
 - „Unter Mindestmenge → Einkaufsliste“: EINE Stelle mindestmenge_auf_liste(p, liste, ueberall) für
   „⚡ Auto“, Scan „aus“ und ➖ (nachkauf_pruefen() prüft die Einstellung mindest_auto_liste), gerechnet
   wie unter_mindest_gruppen() über alle MHD-Zeilen (gruppe_zeilen()/gruppe_bestand());

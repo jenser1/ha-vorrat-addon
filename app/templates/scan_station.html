@@ -1,0 +1,349 @@
+{% extends "base.html" %}
+{% block title %}Scan-Station{% endblock %}
+{% block page_title %}Scan-Station{% endblock %}
+
+{% block topbar_actions %}
+  <button type="button" class="btn btn-ghost" id="st-ton" title="Ton an/aus" aria-label="Ton an/aus" aria-pressed="true">🔊</button>
+{% endblock %}
+
+{% block content %}
+<style>
+  .st-modi { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .st-modus {
+    --st-farbe: var(--primary);
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    padding: 16px 8px; border: 2px solid var(--border); border-radius: 14px;
+    background: var(--card); color: var(--text); font: inherit; font-size: 1.05rem; font-weight: 700;
+    cursor: pointer; text-align: center;
+  }
+  .st-modus .st-icon { font-size: 2.1rem; line-height: 1; }
+  .st-modus small { font-weight: 400; font-size: 0.75rem; color: var(--muted); }
+  .st-modus[data-modus="ein"] { --st-farbe: var(--success); }
+  .st-modus[data-modus="aus"] { --st-farbe: var(--danger); }
+  .st-modus[aria-pressed="true"] {
+    border-color: var(--st-farbe);
+    background: color-mix(in srgb, var(--st-farbe) 16%, var(--card));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-farbe) 25%, transparent);
+  }
+  .st-eingabe { display: flex; gap: 8px; align-items: center; }
+  .st-eingabe input { flex: 1; min-width: 0; font-size: 1.2rem; letter-spacing: 0.04em; }
+  .st-letzter { border-left: 6px solid var(--muted); }
+  .st-letzter[data-status="ok"] { border-left-color: var(--success); }
+  .st-letzter[data-status="unbekannt"] { border-left-color: var(--warning); }
+  .st-letzter[data-status="fehler"] { border-left-color: var(--danger); }
+  .st-titel { font-size: 1.35rem; font-weight: 700; margin-bottom: 4px; overflow-wrap: anywhere; }
+  .st-aktionen { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .st-aktionen:empty { display: none; }
+  .st-log { list-style: none; }
+  .st-log li { display: flex; gap: 8px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--border); font-size: 0.88rem; }
+  .st-log li:first-child { border-top: none; }
+  .st-log .st-zeit { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+  .st-log .st-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .st-fest { font-size: 0.85rem; color: var(--muted); margin: -4px 0 14px; }
+  .st-fest strong { color: var(--text); }
+  @media (max-width: 480px) {
+    .st-modus { padding: 12px 4px; font-size: 0.9rem; }
+    .st-modus .st-icon { font-size: 1.7rem; }
+    .st-modus small { display: none; }
+  }
+</style>
+
+{# Haben Handscanner und Kamera beide einen festen Modus (Einstellungen), braucht es die Kacheln nicht #}
+<div class="st-modi" role="group" aria-label="Was soll ein Scan tun?"{% if fest.hand and fest.kamera %} style="display:none;"{% endif %}>
+  <button type="button" class="st-modus" data-modus="ein" aria-pressed="false">
+    <span class="st-icon">📥</span>Einbuchen
+    <small>Gekauftes in den Vorrat – hakt es auf der Einkaufsliste ab</small>
+  </button>
+  <button type="button" class="st-modus" data-modus="aus" aria-pressed="false">
+    <span class="st-icon">📤</span>Ausbuchen
+    <small>Verbraucht oder leer{% if mindest_auto %} – unter Mindestmenge kommt es auf die Liste{% endif %}</small>
+  </button>
+  <button type="button" class="st-modus" data-modus="liste" aria-pressed="false">
+    <span class="st-icon">🛒</span>Einkaufsliste
+    <small>Nachkaufen – auf „{{ liste_name }}“</small>
+  </button>
+</div>
+{% if fest.hand or fest.kamera %}
+<div class="st-fest" id="st-fest">
+  {% if fest.hand %}⌨️ Handscanner bucht immer <strong>{{ scan_modi_text[fest.hand] }}</strong>{% endif %}
+  {% if fest.hand and fest.kamera %} · {% endif %}
+  {% if fest.kamera %}📷 Kamera bucht immer <strong>{{ scan_modi_text[fest.kamera] }}</strong>{% endif %}
+  {% if not (fest.hand and fest.kamera) %} – die Kacheln gelten für {{ 'die Kamera' if fest.hand else 'den Handscanner' }}.{% endif %}
+  <a href="{{ url_for('einstellungen') }}#scanner">Ändern</a>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="st-eingabe">
+    <input type="text" id="st-code" inputmode="none" autocomplete="off" autofocus
+           placeholder="Barcode scannen …" aria-label="Barcode (Handscanner oder eintippen)">
+    <button type="button" class="btn btn-ghost" id="st-tippen" title="Barcode eintippen (Bildschirmtastatur)"
+            aria-label="Barcode eintippen">⌨️</button>
+    <button type="button" class="btn btn-primary" id="st-kamera" title="Mit der Kamera scannen">📷 Kamera</button>
+  </div>
+  <div style="color:var(--muted); font-size:0.8rem; margin-top:8px;">
+    Mit dem Handscanner einfach scannen – jeder Scan bucht sofort im gewählten Modus, ohne weiteren Klick.
+    Zwei gleiche Scans hintereinander sind zwei Packungen.
+  </div>
+  {% include "_scanner.html" %}
+</div>
+
+<!-- Ergebnis des letzten Scans: groß, damit man es im Vorbeigehen sieht -->
+<div class="card st-letzter" id="st-letzter" data-status="" aria-live="polite" style="display:none;">
+  <div class="st-titel" id="st-titel"></div>
+  <div id="st-text"></div>
+  <div class="st-aktionen" id="st-aktionen"></div>
+  <!-- Unbekannter Barcode: einem vorhandenen Produkt zuordnen, danach wird gleich gebucht -->
+  <div id="st-auswahl" style="display:none; margin-top:10px; padding:10px; border:1px solid var(--border); border-radius:10px;"></div>
+</div>
+
+<div class="card" id="st-verlauf" style="display:none;">
+  <div class="card-title" style="margin-bottom:6px;">Letzte Scans</div>
+  <ul class="st-log" id="st-log"></ul>
+</div>
+
+<script src="{{ url_for('static', filename='zuordnen.js') }}"></script>
+<script>
+(function () {
+  var SCAN_URL = {{ url_for('scan_station_scan')|tojson }};
+  var AUSWAHL_URL = {{ url_for('api_produkte_auswahl')|tojson }};
+  var ZUORDNEN_URL = {{ url_for('api_barcode_zuordnen', code='CODE')|tojson }};
+  var MODI = { ein: ['📥', 'Einbuchen'], aus: ['📤', 'Ausbuchen'], liste: ['🛒', 'Einkaufsliste'] };
+  // Feste Modi je Eingabeweg aus den Einstellungen ("" = die gewählte Kachel); der Server prüft sie ebenfalls
+  var FEST = {{ fest|tojson }};
+  var VERLAUF_KEY = 'scanStationVerlauf', VERLAUF_MAX = 20;
+  var $ = function (id) { return document.getElementById(id); };
+  var feld = $('st-code');
+
+  function merken(key, wert) { try { localStorage.setItem(key, wert); } catch (e) {} }
+  function lesen(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+
+  // ── Modus: aus der Adresse (?modus=ein|aus|liste), sonst der zuletzt gewählte ──
+  var modus = {{ modus|tojson }} || lesen('scanStationModus') || 'ein';
+  if (!MODI[modus]) modus = 'ein';
+  function modusSetzen(m) {
+    modus = m;
+    document.querySelectorAll('.st-modus').forEach(function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-modus') === m ? 'true' : 'false');
+    });
+    merken('scanStationModus', m);
+  }
+  document.querySelectorAll('.st-modus').forEach(function (b) {
+    b.onclick = function () { modusSetzen(b.getAttribute('data-modus')); feld.focus(); };
+  });
+  modusSetzen(modus);
+
+  // ── Ton: kurzer Piep = gebucht, tiefer Doppelton = bitte hinsehen ──
+  var ton = lesen('scanStationTon') !== 'aus', audio = null;
+  function tonKnopf() {
+    $('st-ton').textContent = ton ? '🔊' : '🔇';
+    $('st-ton').setAttribute('aria-pressed', ton ? 'true' : 'false');
+  }
+  $('st-ton').onclick = function () { ton = !ton; merken('scanStationTon', ton ? 'an' : 'aus'); tonKnopf(); feld.focus(); };
+  tonKnopf();
+  function piep(ok) {
+    if (!ton) return;
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      if (audio.state === 'suspended') audio.resume();
+      (ok ? [[880, 0, 0.12]] : [[330, 0, 0.15], [220, 0.2, 0.25]]).forEach(function (t) {
+        var o = audio.createOscillator(), g = audio.createGain(), start = audio.currentTime + t[1];
+        o.type = 'sine'; o.frequency.value = t[0];
+        g.gain.setValueAtTime(0.25, start);
+        g.gain.exponentialRampToValueAtTime(0.001, start + t[2]);
+        o.connect(g); g.connect(audio.destination);
+        o.start(start); o.stop(start + t[2]);
+      });
+    } catch (e) {}
+  }
+
+  // ── Scannen: Handscanner (Ziffern + Enter), eingetippt oder per Kamera ──
+  function absenden() {
+    var code = feld.value.replace(/\D/g, '');
+    feld.value = '';
+    if (!code) return;
+    if (code.length < 6 || code.length > 14) {
+      zeigen({ status: 'fehler', modus: FEST.hand || modus, barcode: code, meldung: code + ' ist kein gültiger Barcode.' });
+      piep(false);
+      return;
+    }
+    scannen(code, modus, null, 'hand');
+  }
+
+  // Ein Handscanner „tippt“: Den Fokus braucht er nicht – Ziffern landen immer im Barcode-Feld. Hat eine
+  // andere Eingabe den Fokus (Menge, Produktsuche beim Zuordnen), gilt ein reiner Barcode + Enter dort
+  // ebenfalls als Scan – sonst würde er z. B. als Suchbegriff den ersten Treffer zuordnen.
+  document.addEventListener('keydown', function (e) {
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    var el = document.activeElement;
+    if (el === feld) {
+      if (e.key === 'Enter' || (e.key === 'Tab' && /\d{6}/.test(feld.value))) { e.preventDefault(); absenden(); }
+      return;
+    }
+    if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) {
+      if (e.key === 'Enter' && /^\d{6,14}$/.test(String(el.value || '').trim())) {
+        e.preventDefault(); e.stopPropagation();
+        var code = el.value.trim();
+        el.value = '';
+        feld.focus();
+        scannen(code, modus, null, 'hand');
+      }
+      return;
+    }
+    if (/^\d$/.test(e.key)) { e.preventDefault(); feld.value += e.key; feld.focus(); }
+    else if (e.key === 'Enter' && feld.value) { e.preventDefault(); absenden(); }
+  }, true);
+
+  // Bildschirmtastatur: aus (Handscanner), mit ⌨️ zum Eintippen an
+  $('st-tippen').onclick = function () {
+    feld.setAttribute('inputmode', feld.getAttribute('inputmode') === 'none' ? 'numeric' : 'none');
+    feld.blur(); feld.focus();
+  };
+
+  var scanner = barcodeScanner(function (code) { scannen(code, modus, null, 'kamera'); }, function () {
+    feld.setAttribute('inputmode', 'numeric'); feld.focus();   // „EAN eintippen“ im Scanner der HA-App
+  }, { dauer: true });
+  $('st-kamera').onclick = function () { scanner.starten(); };
+
+  // Scans der Reihe nach buchen – ein Handscanner kann schneller sein als die Antwort
+  // weg: 'hand' (Handscanner/Tastatur) oder 'kamera' – für die festen Modi; Nachbuchen (Menge, Zuordnen)
+  // schickt keinen Weg, sondern den Modus des ersten Versuchs
+  var kette = Promise.resolve();
+  function scannen(code, m, menge, weg) {
+    kette = kette.then(function () { return senden(code, m, menge, weg); });
+  }
+  async function senden(code, m, menge, weg) {
+    var csrf = document.querySelector('meta[name="csrf-token"]'), d;
+    try {
+      var r = await fetch(SCAN_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-Token': csrf ? csrf.content : '' },
+        body: 'code=' + encodeURIComponent(code) + '&modus=' + encodeURIComponent(m) +
+              (weg ? '&weg=' + encodeURIComponent(weg) : '') +
+              (menge ? '&menge=' + encodeURIComponent(menge) : '')
+      });
+      d = await r.json().catch(function () {
+        throw new Error(r.status === 400 ? 'Sitzung abgelaufen – bitte die Seite neu laden.' : 'Serverfehler (' + r.status + ').');
+      });
+    } catch (e) {
+      d = { status: 'fehler', barcode: code, meldung: 'Nicht gebucht: ' + (e && e.message ? e.message : e) };
+    }
+    if (!MODI[d.modus]) d.modus = (weg && FEST[weg]) || m;   // sonst der Modus, den der Server gebucht hat
+    zeigen(d);
+    piep(d.status === 'ok');
+  }
+
+  // ── Anzeige ──
+  function knopf(box, text, url, klasse) {
+    var a = document.createElement('a');
+    a.href = url; a.className = 'btn btn-sm ' + klasse; a.textContent = text;
+    box.appendChild(a);
+    return a;
+  }
+
+  function zeigen(d) {
+    var box = $('st-letzter');
+    box.style.display = '';
+    box.setAttribute('data-status', d.status);
+    $('st-titel').textContent = d.status === 'ok' ? '✔ ' + (d.produkt || d.barcode)
+                              : d.status === 'unbekannt' ? '❓ Unbekannter Barcode ' + d.barcode
+                              : '✖ Nicht gebucht';
+    var meldung = d.menge_noetig   // die Meldung aus scan_verarbeiten() ist für den Scanner über HA formuliert
+      ? 'Packungsgröße von ' + d.produkt + ' unbekannt – wie viel ' + (d.einheit || '') + ' sind es?'
+      : (d.meldung || '');
+    $('st-text').textContent = MODI[d.modus] ? MODI[d.modus].join(' ') + ' · ' + meldung : meldung;
+    var akt = $('st-aktionen'), auswahl = $('st-auswahl');
+    akt.textContent = '';
+    auswahl.textContent = ''; auswahl.style.display = 'none';
+    if (d.status === 'unbekannt') {
+      knopf(akt, '➕ Neu anlegen', d.neu_url, 'btn-primary');
+      knopf(akt, '🔗 Vorhandenem Produkt zuordnen', '#', 'btn-ghost').onclick = function (e) {
+        e.preventDefault();
+        zuordnen(d);
+      };
+    }
+    if (d.menge_noetig) mengeFragen(akt, d);
+    if (d.url) knopf(akt, '📦 Zum Produkt', d.url, 'btn-ghost');
+    verlaufAdd({ zeit: new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }),
+                 status: d.status, modus: d.modus, text: meldung || d.barcode, url: d.url || '' });
+  }
+
+  // Packungsgröße unbekannt (Produkt in g/ml, Open Food Facts kennt sie nicht): Menge nachreichen
+  function mengeFragen(akt, d) {
+    var f = document.createElement('form');
+    f.style.cssText = 'display:flex; gap:6px; align-items:center;';
+    var inp = document.createElement('input');
+    inp.type = 'text'; inp.inputMode = 'decimal'; inp.placeholder = 'Menge'; inp.style.width = '110px';
+    inp.setAttribute('aria-label', 'Menge in ' + (d.einheit || 'der Einheit des Produkts'));
+    var einheit = document.createElement('span');
+    einheit.textContent = d.einheit || '';
+    var b = document.createElement('button');
+    b.type = 'submit'; b.className = 'btn btn-sm btn-primary'; b.textContent = MODI[d.modus].join(' ');
+    f.onsubmit = function (e) {
+      e.preventDefault();
+      var menge = inp.value.trim();
+      if (!menge) { inp.focus(); return; }
+      b.disabled = true;
+      feld.focus();
+      scannen(d.barcode, d.modus, menge);
+    };
+    f.appendChild(inp); f.appendChild(einheit); f.appendChild(b);
+    akt.appendChild(f);
+  }
+
+  function zuordnen(d) {
+    var box = $('st-auswahl');
+    if (box.style.display !== 'none') { box.style.display = 'none'; feld.focus(); return; }
+    produktAuswahl(box, {
+      url: AUSWAHL_URL, vorschlag: d.off_name || '',
+      titel: 'Zu welchem Produkt gehört der Barcode ' + d.barcode + '? (z. B. eine andere Marke) – danach wird gleich gebucht: ' +
+             MODI[d.modus].join(' '),
+      extra: [{ text: 'Abbrechen', onclick: function () { box.style.display = 'none'; feld.focus(); } }],
+      onWahl: async function (p, k) {
+        k.disabled = true;
+        try {
+          var j = await barcodeZuordnen(ZUORDNEN_URL.replace('/CODE/', '/' + d.barcode + '/'), p.id, false);
+          if (!j) { k.disabled = false; return; }
+          box.style.display = 'none';
+          feld.focus();
+          scannen(d.barcode, d.modus);
+        } catch (err) {
+          k.disabled = false;
+          $('st-text').textContent = 'Zuordnen fehlgeschlagen: ' + (err && err.message ? err.message : err);
+        }
+      }
+    });
+  }
+
+  // ── Verlauf der letzten Scans – übersteht „Neu anlegen“ und zurück ──
+  var verlauf = [];
+  try { verlauf = JSON.parse(sessionStorage.getItem(VERLAUF_KEY) || '[]') || []; } catch (e) {}
+  function verlaufZeigen() {
+    var ul = $('st-log');
+    ul.textContent = '';
+    verlauf.forEach(function (v) {
+      var li = document.createElement('li');
+      var zeit = document.createElement('span');
+      zeit.className = 'st-zeit'; zeit.textContent = v.zeit;
+      var art = document.createElement('span');
+      art.textContent = (v.status === 'ok' ? '✔' : v.status === 'unbekannt' ? '❓' : '✖') + ' ' + (MODI[v.modus] ? MODI[v.modus][0] : '');
+      art.title = MODI[v.modus] ? MODI[v.modus][1] : '';
+      var text = document.createElement(v.url ? 'a' : 'span');
+      text.className = 'st-text'; text.textContent = v.text;
+      if (v.url) text.href = v.url;
+      li.appendChild(zeit); li.appendChild(art); li.appendChild(text);
+      ul.appendChild(li);
+    });
+    $('st-verlauf').style.display = verlauf.length ? '' : 'none';
+  }
+  function verlaufAdd(v) {
+    verlauf.unshift(v);
+    verlauf = verlauf.slice(0, VERLAUF_MAX);
+    try { sessionStorage.setItem(VERLAUF_KEY, JSON.stringify(verlauf)); } catch (e) {}
+    verlaufZeigen();
+  }
+  verlaufZeigen();
+  feld.focus();
+})();
+</script>
+{% endblock %}

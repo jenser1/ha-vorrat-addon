@@ -1,19 +1,34 @@
 /* Barcode-Scanner für alle Seiten – das HTML dazu liegt in templates/_scanner.html (einmal je Seite einbinden).
 
-   var scanner = barcodeScanner(beiCode, beiEintippen);
+   var scanner = barcodeScanner(beiCode, beiEintippen, optionen);
      beiCode(code)     erkannter Barcode (6–14 Ziffern), Kamera und Scanner sind dann schon geschlossen
      beiEintippen()    „EAN eintippen“ im Scanner der Home-Assistant-App gewählt
+     optionen.dauer    true = Live-Kamera bleibt nach einem Treffer offen und meldet jeden weiteren Code
+                       (Scan-Station). Derselbe Code zählt erst wieder, wenn er 2 s nicht im Bild war –
+                       eine liegen gelassene Packung bucht also nicht immer wieder. Scanner der HA-App
+                       und Foto bleiben bei einem Code je starten().
    scanner.starten()   direkt im Klick aufrufen (Kamera-/Foto-Dialog braucht eine Nutzeraktion)
    scanner.status(text, fehler)
    scanner.nurFoto     true = hier gibt es keine Live-Kamera, starten() öffnet die Foto-Aufnahme
 
    Reihenfolge: Scanner der HA-App, Live-Kamera (BarcodeDetector, sonst ZXing), Foto. */
-function barcodeScanner(beiCode, beiEintippen) {
+function barcodeScanner(beiCode, beiEintippen, optionen) {
   var $ = function (id) { return document.getElementById(id); };
   // Lokal mitgeliefert: im Ingress-iframe liefe ein fremdes Skript mit Zugriff auf die HA-Sitzung
   var ZXING_URL = $('scan-video-wrap').getAttribute('data-zxing');
   var stream = null, laeuft = false, zxingReader = null, zuletzt = '';
   var kameraLauf = 0, detectorDefekt = false;   // veraltete async-Ergebnisse erkennen
+  var dauer = !!(optionen && optionen.dauer), gesehen = {};   // Dauerscan: Code → zuletzt im Bild (ms)
+
+  // Dauerscan: Codes eines Kamerabilds melden – jeden erst wieder, nachdem er 2 s nicht im Bild war
+  function dauerBild(codes) {
+    var jetzt = Date.now();
+    codes.forEach(function (c) {
+      var neu = !(c in gesehen) || jetzt - gesehen[c] > 2000;
+      gesehen[c] = jetzt;
+      if (neu) beiCode(c);
+    });
+  }
 
   function status(text, fehler) {
     var s = $('scan-status');
@@ -25,6 +40,7 @@ function barcodeScanner(beiCode, beiEintippen) {
   function stoppen() {
     kameraLauf++;
     laeuft = false;
+    gesehen = {};
     if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
     if (zxingReader) { try { zxingReader.reset(); } catch (e) {} zxingReader = null; }
     $('scan-video-wrap').style.display = 'none';
@@ -138,7 +154,10 @@ function barcodeScanner(beiCode, beiEintippen) {
             try {
               var res = await det.detect(v);
               fehler = 0;
-              if (lauf === kameraLauf && res.length) { gefunden(res[0].rawValue); return; }
+              if (lauf === kameraLauf && dauer) {
+                dauerBild(res.map(function (r) { return String(r.rawValue); })
+                             .filter(function (c) { return IST_EAN.test(c); }));
+              } else if (lauf === kameraLauf && res.length) { gefunden(res[0].rawValue); return; }
             } catch (e) {
               // Erkennungsdienst fehlt auf manchen Geräten: auf ZXing wechseln
               if (++fehler >= 10 && lauf === kameraLauf) { detectorDefekt = true; starten(); return; }
@@ -155,7 +174,10 @@ function barcodeScanner(beiCode, beiEintippen) {
         laeuft = true;
         await reader.decodeFromVideoDevice(null, 'scan-video', function (res) {
           // ZXing liest auch QR-Codes u. Ä. – weiter suchen, bis ein Produkt-Barcode im Bild ist
-          if (res && laeuft && lauf === kameraLauf && IST_EAN.test(res.getText())) gefunden(res.getText());
+          if (!laeuft || lauf !== kameraLauf) return;
+          var c = res ? res.getText() : '';
+          if (dauer) dauerBild(IST_EAN.test(c) ? [c] : []);
+          else if (IST_EAN.test(c)) gefunden(c);
         });
         if (lauf !== kameraLauf) { try { reader.reset(); } catch (e) {} return; }
         status('Barcode in den Bildausschnitt halten …');

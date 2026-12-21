@@ -214,89 +214,186 @@
     </div>
   </div>
 
-  <!-- Einkaufsliste mit einer To-do-Liste in Home Assistant abgleichen -->
+  <!-- Einkaufslisten mit To-do-Listen in Home Assistant abgleichen -->
   {% if im_ha %}
+  {% set todo_ids = ha_todo|map(attribute='entity_id')|list %}
+  {% set abgeglichen = listen|selectattr('ha_todo_entity')|list %}
   <div class="card" id="ha-einkaufsliste">
-    <div class="card-title" style="margin-bottom:6px;">🔄 Einkaufsliste mit Home Assistant abgleichen</div>
+    <div class="card-title" style="margin-bottom:6px;">🔄 Einkaufslisten mit Home Assistant abgleichen</div>
     <p style="color:var(--muted); font-size:0.82rem; margin-bottom:14px;">
-      Spiegelt eine Einkaufsliste der App in eine To-do-Liste von Home Assistant – z. B. zum Abhaken im Laden
-      in der Home-Assistant-App oder für „Milch auf die Einkaufsliste“ per Sprachassistent. Änderungen kommen
-      in beide Richtungen an; die App bleibt die führende Liste.
+      Spiegelt Einkaufslisten der App in To-do-Listen von Home Assistant – z. B. zum Abhaken im Laden
+      in der Home-Assistant-App oder für „Milch auf die Einkaufsliste“ per Sprachassistent. Jede Liste bekommt
+      ihre eigene To-do-Liste; Änderungen kommen in beide Richtungen an, die App bleibt die führende Liste.
     </p>
-    {% if settings.ha_todo_entity %}
+    {% if abgeglichen %}
     <div style="font-size:0.82rem; margin-bottom:14px;">
       {% if ha_todo_status.fehler %}🔴 Letzter Abgleich fehlgeschlagen: {{ ha_todo_status.fehler }}
-      {% elif ha_todo_status.verbunden %}🟢 Verbunden{% if ha_todo_status.zeit %} – zuletzt abgeglichen {{ ha_todo_status.zeit }}{% endif %}
+      {% elif ha_todo_status.abo_fehler %}🟡 Abgleich läuft{% if ha_todo_status.zeit %} (zuletzt {{ ha_todo_status.zeit }}){% endif %},
+        aber Home Assistant meldet Änderungen nicht bei allen Listen sofort (⚠️ unten) – sie kommen spätestens nach 5 Minuten an.
+      {% elif ha_todo_status.abos and ha_todo_status.abos.values()|select|list|length == ha_todo_status.abos|length %}🟢 Verbunden{% if ha_todo_status.zeit %} – zuletzt abgeglichen {{ ha_todo_status.zeit }}{% endif %}
       {% else %}🟠 Noch keine Verbindung – die App versucht es automatisch weiter.{% endif %}
     </div>
     {% endif %}
     <form method="post">
       <input type="hidden" name="ha_todo_einstellungen" value="1">
-      <div class="form-group" style="margin-bottom:12px;">
-        <label style="font-size:0.85rem; font-weight:600; color:var(--muted); display:block; margin-bottom:8px;">
-          To-do-Liste in Home Assistant
-        </label>
-        <select name="ha_todo_entity" style="width:100%;">
-          <option value="">— kein Abgleich —</option>
-          {% for t in ha_todo %}
-          <option value="{{ t.entity_id }}" {{ 'selected' if settings.ha_todo_entity == t.entity_id }}>{{ t.name }} ({{ t.entity_id }})</option>
-          {% endfor %}
-          {% if settings.ha_todo_entity and settings.ha_todo_entity not in ha_todo|map(attribute='entity_id')|list %}
-          <option value="{{ settings.ha_todo_entity }}" selected>⚠️ {{ settings.ha_todo_entity }} (nicht gefunden)</option>
+      {% if not ha_todo %}
+      <p style="font-size:0.82rem; margin-bottom:12px;">
+        ⚠️ Home Assistant meldet keine To-do-Liste, in der die App Einträge anlegen, ändern und löschen kann.
+        Lege eine an, z. B. unter Einstellungen → Geräte &amp; Dienste → Integration hinzufügen → „Lokale To-do-Liste“.
+      </p>
+      {% endif %}
+      <style>
+        .ha-todo-raster { display:grid; grid-template-columns:minmax(90px, 30%) 1fr; gap:8px 12px; align-items:center; margin-bottom:12px; }
+        .ha-todo-raster > label { font-weight:600; overflow-wrap:anywhere; }
+        @media (max-width: 560px) {   /* Handy: Liste über ihrer Auswahl */
+          .ha-todo-raster { grid-template-columns:1fr; gap:4px; }
+          .ha-todo-raster > .ha-todo-kopf { display:none; }
+          .ha-todo-raster > label:not(:first-of-type) { margin-top:8px; }
+        }
+      </style>
+      <div class="ha-todo-raster">
+        <span class="ha-todo-kopf" style="font-size:0.8rem; font-weight:600; color:var(--muted);">Liste der App</span>
+        <span class="ha-todo-kopf" style="font-size:0.8rem; font-weight:600; color:var(--muted);">To-do-Liste in Home Assistant</span>
+        {% for l in listen %}
+        <label for="ha-todo-{{ l.id }}">🛒 {{ l.name }}</label>
+        <div>
+          <select name="ha_todo_{{ l.id }}" id="ha-todo-{{ l.id }}" class="ha-todo-wahl" style="width:100%;">
+            <option value="">— kein Abgleich —</option>
+            {% for t in ha_todo %}
+            <option value="{{ t.entity_id }}" {{ 'selected' if l.ha_todo_entity == t.entity_id }}>{{ t.name }} ({{ t.entity_id }})</option>
+            {% endfor %}
+            {% if l.ha_todo_entity and l.ha_todo_entity not in todo_ids %}
+            <option value="{{ l.ha_todo_entity }}" selected>⚠️ {{ l.ha_todo_entity }} (nicht gefunden)</option>
+            {% endif %}
+          </select>
+          {% if l.ha_todo_entity and ha_todo_status.abo_fehler.get(l.ha_todo_entity) %}
+          <div style="color:var(--muted); font-size:0.75rem; margin-top:3px;">
+            ⚠️ meldet Änderungen nicht sofort ({{ ha_todo_status.abo_fehler[l.ha_todo_entity] }})
+          </div>
           {% endif %}
-        </select>
+        </div>
+        {% endfor %}
       </div>
-      <div class="form-group" style="margin-bottom:12px;">
-        <label style="font-size:0.85rem; font-weight:600; color:var(--muted); display:block; margin-bottom:8px;">
-          Welche Liste der App
-        </label>
-        <select name="ha_todo_liste_id" style="width:100%;">
-          <option value="">— wie die Ziel-Liste für Scans —</option>
-          {% for l in listen %}
-          <option value="{{ l.id }}" {{ 'selected' if settings.ha_todo_liste_id == l.id }}>{{ l.name }}</option>
-          {% endfor %}
-        </select>
-      </div>
+      <p id="ha-todo-doppelt" style="display:none; color:var(--danger); font-size:0.8rem; margin-bottom:12px;">
+        ⚠️ Jede To-do-Liste kann nur mit einer Einkaufsliste abgeglichen werden.
+      </p>
       <label style="display:flex; gap:10px; align-items:flex-start; margin-bottom:14px; cursor:pointer;">
         <input type="checkbox" name="ha_todo_einbuchen" value="1" style="width:auto; margin-top:3px;"
                {{ 'checked' if settings.ha_todo_einbuchen }}>
         <span>
           <strong>In Home Assistant abgehakt = in den Vorrat buchen</strong><br>
           <span style="color:var(--muted); font-size:0.78rem;">
-            Gilt nur für Einträge, die mit einem Produkt verknüpft sind (🛒, Scan, „⚡ Auto“). Freitext-Einträge
-            werden nur abgehakt.
+            Gilt für alle abgeglichenen Listen, aber nur für Einträge, die mit einem Produkt verknüpft sind
+            (🛒, Scan, „⚡ Auto“). Freitext-Einträge werden nur abgehakt.
           </span>
         </span>
       </label>
       <p style="color:var(--muted); font-size:0.78rem; margin-bottom:12px;">
         Beim ersten Abgleich landen offene Einträge der HA-Liste auch in der App (gleiche Namen werden
-        zusammengelegt). In HA steht die Menge im Text, z. B. „Milch (2 Packung)“.
+        zusammengelegt). In HA steht die Menge im Text, z. B. „Milch (2 Packung)“. Wird ein Abgleich
+        abgeschaltet, bleiben die Einträge in der To-do-Liste stehen.
       </p>
-      <button type="submit" class="btn btn-primary" style="width:100%;">💾 Abgleich speichern</button>
+      <button type="submit" class="btn btn-primary" id="ha-todo-speichern" style="width:100%;">💾 Abgleich speichern</button>
     </form>
   </div>
+  <script>
+  // Dieselbe To-do-Liste bei zwei Einkaufslisten gleich hier anmerken (der Server prüft es ebenfalls)
+  (function () {
+    const wahl = document.querySelectorAll(".ha-todo-wahl");
+    const hinweis = document.getElementById("ha-todo-doppelt");
+    const knopf = document.getElementById("ha-todo-speichern");
+    function pruefen() {
+      const gesehen = new Set(); let doppelt = false;
+      wahl.forEach(s => { if (s.value) { doppelt = doppelt || gesehen.has(s.value); gesehen.add(s.value); } });
+      hinweis.style.display = doppelt ? "" : "none";
+      knopf.disabled = doppelt;
+    }
+    wahl.forEach(s => s.addEventListener("change", pruefen));
+    pruefen();
+  })();
+  </script>
   {% endif %}
 
-  <!-- Barcode-Scanner über Home Assistant + automatische Einkaufsliste -->
+  <!-- Scanner: feste Modi je Gerät (Scan-Station, ESP32/HA) + automatische Einkaufsliste -->
   <div class="card" id="scanner">
-    <div class="card-title" style="margin-bottom:6px;">📷 Scanner über Home Assistant &amp; Nachkaufen</div>
+    <div class="card-title" style="margin-bottom:6px;">📷 Scanner &amp; Nachkaufen</div>
     <p style="color:var(--muted); font-size:0.82rem; margin-bottom:14px;">
-      Ein Scanner an Home Assistant (z. B. ESP32 mit ESPHome oder USB-Scanner) bucht über das Event
-      <code>vorrat_scan</code> direkt in den Vorrat. Die App antwortet mit <code>vorrat_scan_ergebnis</code> –
-      z. B. für eine Ansage oder eine LED am Scanner. Einrichtung und Beispiele in der README.
+      In der App scannst du auf der <a href="{{ url_for('scan_station') }}">📟 Scan-Station</a> – mit einem
+      Handscanner am Tablet oder PC oder mit der Kamera am Handy. Scanner an Home Assistant (z. B. ESP32 mit
+      ESPHome) buchen ohne Handy: über das Event <code>vorrat_scan</code> oder als ESPHome-Scanner direkt. Die App
+      antwortet mit <code>vorrat_scan_ergebnis</code> – z. B. für eine Ansage oder eine LED am Scanner.
+      Einrichtung und Beispiele in der README.
     </p>
     {% if im_ha %}
     <div style="font-size:0.82rem; margin-bottom:14px;">
-      {% if scan_status.verbunden %}🟢 Verbunden – die App lauscht auf <code>vorrat_scan</code>.
+      {% if scan_status.verbunden %}🟢 Verbunden – die App lauscht auf <code>vorrat_scan</code> und <code>esphome.barcode_scanned</code>.
       {% else %}🟠 Noch keine Verbindung zu Home Assistant – die App versucht es automatisch weiter.{% endif %}
       {% if scan_status.letzter %}
-      <br><span style="color:var(--muted);">Letzter Scan ({{ scan_status.letzter.zeit }}, {{ scan_status.letzter.modus }}):
+      <br><span style="color:var(--muted);">Letzter Scan ({{ scan_status.letzter.zeit }}{% if scan_status.letzter.quelle %}, {{ scan_status.letzter.quelle }}{% endif %}, {{ scan_status.letzter.modus or 'ohne Modus' }}):
         {{ scan_status.letzter.meldung }}</span>
       {% endif %}
     </div>
     {% endif %}
     <form method="post">
       <input type="hidden" name="scan_einstellungen" value="1">
+      <style>
+        .scan-quellen { display:grid; grid-template-columns:minmax(90px, 32%) 1fr auto; gap:8px 10px; align-items:center; margin-bottom:8px; }
+        .scan-quellen .sq-name { font-weight:600; overflow-wrap:anywhere; }
+        .scan-quellen .sq-zeit { display:block; color:var(--muted); font-size:0.72rem; font-weight:400; }
+        .scan-quellen .sq-leer { width:38px; }
+        @media (max-width: 560px) {   /* Handy: Name über Auswahl und ✕ */
+          .scan-quellen { grid-template-columns:1fr auto; gap:4px 8px; }
+          .scan-quellen .sq-name { grid-column:1 / -1; margin-top:6px; }
+        }
+      </style>
+      <div class="form-group" style="margin-bottom:16px;">
+        <label style="font-size:0.85rem; font-weight:600; color:var(--muted); display:block; margin-bottom:6px;">
+          Modus je Scanner
+        </label>
+        <p style="color:var(--muted); font-size:0.78rem; margin-bottom:10px;">
+          Ein fester Modus gilt für jeden Scan dieses Scanners – z. B. der Handscanner bucht immer aus, das Handy
+          immer ein. ESP32-Scanner erscheinen nach dem ersten Scan von selbst unter ihrem Gerätenamen.
+        </p>
+        <div class="scan-quellen">
+          {% for feld, icon, name, info in [
+               ('scan_modus_hand', '⌨️', 'Handscanner', 'Scan-Station – auch eingetippte Barcodes'),
+               ('scan_modus_kamera', '📱', 'Kamera / Handy', 'Scan-Station – Kamera oder Scanner der HA-App')] %}
+          <label class="sq-name" for="{{ feld }}">{{ icon }} {{ name }}<span class="sq-zeit">{{ info }}</span></label>
+          <select name="{{ feld }}" id="{{ feld }}" style="width:100%;">
+            <option value="">wie auf der Scan-Station gewählt</option>
+            {% for m, text in scan_modi_text.items() %}
+            <option value="{{ m }}" {{ 'selected' if settings[feld] == m }}>immer {{ text }}</option>
+            {% endfor %}
+          </select>
+          <span class="sq-leer"></span>
+          {% endfor %}
+          {% for q in scan_quellen %}
+          <label class="sq-name" for="scan-quelle-{{ q.id }}">{{ '🔌' if q.esphome else '📷' }} {{ q.name }}
+            <span class="sq-zeit">
+              {%- if q.esphome %}ESP32 · {{ 'bucht direkt' if q.modus else 'bucht nur über eine Automation' }}
+              {%- else %}über HA (quelle){% endif %}
+              {%- if q.zuletzt %} · zuletzt {{ q.zuletzt.strftime('%d.%m. %H:%M') }}{% endif %}</span>
+          </label>
+          <select name="scan_quelle_{{ q.id }}" id="scan-quelle-{{ q.id }}" style="width:100%;">
+            <option value="">{{ 'nicht direkt buchen (nur Automation)' if q.esphome else 'wie gesendet (modus im Event)' }}</option>
+            {% for m, text in scan_modi_text.items() %}
+            <option value="{{ m }}" {{ 'selected' if q.modus == m }}>immer {{ text }}</option>
+            {% endfor %}
+          </select>
+          {# eigenes Formular (unten) – sonst wäre ✕ der Standard-Knopf dieses Formulars (Enter) #}
+          <button type="submit" class="btn btn-ghost" form="sq-vergessen-{{ q.id }}"
+                  title="Scanner vergessen – scannt er wieder, erscheint er neu" data-name="{{ q.name }}"
+                  onclick="return confirm('Scanner „' + this.dataset.name + '“ aus der Liste nehmen?')"
+                  style="padding:6px 10px;">✕</button>
+          {% endfor %}
+        </div>
+        {% if im_ha and not scan_quellen %}
+        <p style="color:var(--muted); font-size:0.78rem; margin-top:6px;">
+          💡 Ein ESP32-Scanner mit ESPHome steht nach seinem ersten Scan hier, andere Scanner an Home Assistant,
+          sobald sie im Event <code>vorrat_scan</code> eine <code>quelle</code> mitschicken (z. B. <code>Küche</code>).
+        </p>
+        {% endif %}
+      </div>
       <label style="display:flex; gap:10px; align-items:flex-start; margin-bottom:14px; cursor:pointer;">
         <input type="checkbox" name="mindest_auto_liste" value="1" style="width:auto; margin-top:3px;"
                {{ 'checked' if settings.mindest_auto_liste }}>
@@ -322,6 +419,9 @@
       </div>
       <button type="submit" class="btn btn-primary" style="width:100%;">💾 Scanner-Einstellungen speichern</button>
     </form>
+    {% for q in scan_quellen %}
+    <form method="post" id="sq-vergessen-{{ q.id }}" action="{{ url_for('scan_quelle_vergessen', id=q.id) }}" hidden></form>
+    {% endfor %}
   </div>
 
   <!-- Verwaltung: Lagerorte / Kategorien / Einheiten -->

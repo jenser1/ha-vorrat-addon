@@ -784,6 +784,9 @@
   <a href="{{ url_for('produkt_neu') }}" class="{{ 'active' if request.endpoint == 'produkt_neu' }}">
     <span class="icon">➕</span><span>Produkt hinzufügen</span>
   </a>
+  <a href="{{ url_for('scan_station') }}" class="{{ 'active' if request.endpoint == 'scan_station' }}">
+    <span class="icon">📟</span><span>Scan-Station</span>
+  </a>
 
   <a href="{{ url_for('einstellungen') }}" class="{{ 'active' if request.endpoint == 'einstellungen' }}">
     <span class="icon">⚙️</span><span>{{ t.settings if t is defined else 'Einstellungen' }}</span>

@@ -2,12 +2,32 @@
 
 ## Nächste Version
 
-### 🔄 Einkaufsliste in Home Assistant
-- Eine Einkaufsliste der App lässt sich mit einer To-do-Liste von Home Assistant abgleichen (z. B. die eingebaute Einkaufsliste) – einstellbar unter Einstellungen, die Auswahl kommt live aus der eigenen HA
+### 🔄 Einkaufslisten in Home Assistant
+- Jede Einkaufsliste der App lässt sich mit einer eigenen To-do-Liste von Home Assistant abgleichen, z. B. „Edeka“ mit der eingebauten Einkaufsliste und „Aldi“ mit einer Liste „Aldi“ – einstellbar unter Einstellungen, die Auswahl kommt live aus der eigenen HA (weitere To-do-Listen legt man in HA z. B. mit „Lokale To-do-Liste“ an)
 - Die App bleibt führend, Änderungen kommen aber in beide Richtungen an: hinzufügen, abhaken, wieder öffnen, umbenennen (auch mit Menge wie „Eier (10 Stück)“), löschen
 - In HA abgehakt kann auf Wunsch gleich in den Vorrat buchen – nur Einträge, die mit einem Produkt verknüpft sind; Freitext wird nur abgehakt
 - Per Sprachassistent in HA hinzugefügte Einträge erscheinen in der App und werden mit dem Produkt gleichen Namens verknüpft
 - Abgeglichen wird sofort nach Änderungen auf beiden Seiten (HA meldet Änderungen per Websocket) und zur Sicherheit alle 5 Minuten; ist HA nicht erreichbar, wird nichts gelöscht
+- Im Laden in HA abgehakt und dort „Abgehakte entfernen“ getippt: Noch nicht eingebuchte Einträge bleiben in der App stehen – fürs Einbuchen zu Hause mit „📦 Alle buchen“
+- Bekommt eine To-do-Liste eine andere Liste der App, zeigt sie danach deren Einträge; die Einträge der bisherigen Liste kommen nicht in die neue. Wird ein Abgleich abgeschaltet, bleiben die Einträge in HA stehen
+- Scanner über Home Assistant und alle Abgleiche teilen sich eine Verbindung zu Home Assistant
+
+🙏 Den Abgleich mit Home Assistant hat [@Wambo86](https://github.com/Wambo86) beigesteuert – danke!
+
+### 📟 Scan-Station
+- Neue Seite fürs Küchen-Tablet (Seitenleiste bzw. 📟 in der Übersicht): oben den Modus wählen – **📥 Einbuchen**, **📤 Ausbuchen** oder **🛒 Einkaufsliste** –, danach bucht jeder Scan sofort, ohne weiteren Klick
+- **Handscanner:** einfach scannen, auch wenn gerade ein anderer Knopf ausgewählt ist; zwei gleiche Scans hintereinander sind zwei Packungen. Die Bildschirmtastatur bleibt zu, mit ⌨️ lässt sich ein Barcode eintippen
+- **Kamera:** Im Browser bleibt die Kamera offen und bucht jede Packung, die ins Bild kommt; dieselbe Packung zählt erst wieder, wenn sie kurz aus dem Bild war. In der Home-Assistant-App öffnet 📷 deren Scanner für je einen Barcode
+- Großes Ergebnis zum Ablesen im Vorbeigehen, kurzer Piep (abschaltbar) und eine Liste der letzten Scans
+- Unbekannter Barcode: gleich „➕ Neu anlegen“ oder „🔗 Vorhandenem Produkt zuordnen“ – danach wird sofort gebucht. Ist bei g/ml-Produkten die Packungsgröße unbekannt, fragt die Station nach der Menge
+- Gebucht wird genau wie beim Scanner über Home Assistant (eine Stelle für beides); `?modus=aus` in der Adresse wählt den Modus vor, z. B. für ein Lesezeichen am Tablet. Jedes Gerät merkt sich seinen zuletzt gewählten Modus
+
+### 📷 Fester Modus je Scanner
+- Unter Einstellungen → „📷 Scanner & Nachkaufen“ bekommt jeder Scanner auf Wunsch einen festen Modus – z. B. der Handscanner bucht immer aus, das Handy immer ein
+- **Scan-Station:** Handscanner (auch eingetippte Barcodes) und Kamera bzw. Scanner der HA-App lassen sich getrennt festlegen. Sind beide fest, verschwinden die Modus-Kacheln; sonst gelten sie für den Weg ohne festen Modus
+- **ESP32-Scanner mit ESPHome** erscheinen nach dem ersten Scan von selbst unter ihrem Gerätenamen (Event `esphome.barcode_scanned`). Mit festem Modus bucht die App direkt – ganz ohne Automation. Ohne festen Modus bucht sie nichts selbst, damit eine vorhandene Automation nicht doppelt zählt
+- **Andere Scanner über Home Assistant** erscheinen, sobald sie im Event `vorrat_scan` eine `quelle` mitschicken (z. B. `Küche`); ein fester Modus gilt dann statt `modus` aus dem Event, die Automation braucht keinen Modus-Helfer mehr
+- Ohne festen Modus bleibt alles wie bisher. Kommt gar kein Modus an, sagt die Rückmeldung, wo er fehlt; `vorrat_scan_ergebnis` enthält dazu `modus_fest`. Nicht mehr gebrauchte Scanner lassen sich mit ✕ aus der Liste nehmen
 
 ## 2.0.6
 

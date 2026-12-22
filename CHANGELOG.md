@@ -1,5 +1,15 @@
 # Changelog
 
+## Nächste Version
+
+### 📷 Rezept aus Fotos (KI)
+- Neue Import-Möglichkeit „📷 Rezept aus Fotos“: Kochbuchseite, handgeschriebener Zettel oder Screenshot direkt fotografieren oder aus der Galerie wählen
+- Bis zu 5 Fotos pro Rezept (z. B. ein Rezept über zwei Seiten), Reihenfolge per ↑/↓ änderbar; alle Fotos gehen in einem Aufruf und in dieser Reihenfolge an die KI
+- Die Texterkennung übernimmt der KI-Dienst, der in Home Assistant eingerichtet ist (AI Task) – kein zusätzliches OCR-Paket im Add-on. Ohne passenden KI-Dienst bleibt die Funktion ausgeblendet
+- Das Ergebnis läuft durch dieselbe Auswertung wie der Text-Import und landet in derselben Vorschau zum Prüfen. Erkennt die KI kein Rezept, gibt es eine klare Meldung statt eines leeren Rezepts
+- Fotos werden schon im Browser auf ca. 2000 px verkleinert und nach dem Lesen sofort wieder aus Home Assistant gelöscht; ein Hinweis zeigt, dass sie an den KI-Dienst gehen
+- In den Einstellungen lässt sich der KI-Dienst wählen (Liste aus der eigenen HA), sonst nimmt Home Assistant den bevorzugten
+
 ## 2.1.0
 
 ### 🔄 Einkaufslisten in Home Assistant

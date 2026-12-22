@@ -214,6 +214,7 @@ class Einstellungen(db.Model):
     ha_todo_einbuchen = db.Column(db.Boolean, default=False)    # in HA abgehakt → verknüpftes Produkt einbuchen
     scan_modus_hand = db.Column(db.String(10), default="")      # Scan-Station: fester Modus Handscanner, "" = Kachel
     scan_modus_kamera = db.Column(db.String(10), default="")    # Scan-Station: fester Modus Kamera/Handy, "" = Kachel
+    ki_task_entity = db.Column(db.String(100), default="")      # ai_task.* für den Foto-Import, "" = bevorzugter KI-Dienst
 
 class ScanQuelle(db.Model):
     """Ein Scanner über Home Assistant – erkannt an der quelle im Event vorrat_scan (z. B. „Küche“) oder am
@@ -4554,7 +4555,202 @@ def rezept_web_import():
 
     return render_template("rezept_web_import.html",
         ergebnis=ergebnis, url=url, text=text, fehler=fehler,
-        debug=debug, einheiten=EINHEITEN, einkauf_count=einkauf_count)
+        debug=debug, einheiten=EINHEITEN, einkauf_count=einkauf_count,
+        ki_dienste=ha_ki_dienste(), foto_max=KI_FOTO_MAX_ANZAHL)
+
+# ── Foto-Import per KI (Home Assistant ai_task) ───────────────────────────────
+# Fotos eines Rezepts (Kochbuch, Zettel, Screenshot) → kurz in die Medienablage von HA laden →
+# ai_task.generate_data schreibt den Text ab → dieselbe Auswertung wie beim Text-Import
+# (rezept_aus_text) → dieselbe Vorschau. Danach werden die Fotos sofort wieder gelöscht.
+
+KI_FOTO_MAX_ANZAHL = 5
+KI_FOTO_MAX_BYTES = 4 * 1024 * 1024  # pro Foto (der Browser verkleinert vorher auf ~2000 px)
+KI_TIMEOUT_S = 180                    # KI-Dienste brauchen für mehrere Fotos gern 30–60 s
+KI_FEATURE_DATEN, KI_FEATURE_ANHAENGE = 1, 2  # AITaskEntityFeature: GENERATE_DATA, SUPPORT_ATTACHMENTS
+KI_ENTITY_RE = re.compile(r"^ai_task\.[a-z0-9_]{1,100}$")
+KI_KEIN_REZEPT = "KEIN_REZEPT"
+KI_ANWEISUNG = (
+    "Die angehängten Fotos zeigen ein Rezept (z. B. eine Kochbuchseite, einen handgeschriebenen Zettel "
+    "oder einen Screenshot). Bei mehreren Fotos ist die Reihenfolge der Bilder die Reihenfolge der Seiten.\n"
+    "Schreibe das Rezept vollständig und wörtlich als reinen Text ab, in der Sprache des Originals. "
+    "Erfinde nichts, lass nichts weg und rechne nichts um.\n"
+    "Format:\n"
+    "- Erste Zeile: der Name des Rezepts\n"
+    "- Falls angegeben, je eine Zeile: „Portionen: …“, „Vorbereitung: … Min“, „Kochzeit: … Min“, „Gesamt: … Min“\n"
+    "- Eine Zeile „Zutaten:“ und darunter jede Zutat in einer eigenen Zeile als „- Menge Einheit Zutat“ "
+    "(Zwischenüberschriften wie „Für den Teig:“ als eigene Zeile beibehalten)\n"
+    "- Eine Zeile „Zubereitung:“ und darunter die Arbeitsschritte, nummeriert „1. …“\n"
+    "Keine Markdown-Formatierung, keine Erklärungen, keine Einleitung. "
+    f"Ist auf den Fotos kein Rezept zu erkennen, antworte nur mit: {KI_KEIN_REZEPT}"
+)
+
+def ha_ki_dienste():
+    """KI-Dienste (ai_task.*) der jeweiligen HA, die Text erzeugen UND Bilder annehmen können –
+    live gelesen, nichts hartkodiert. [] außerhalb von HA oder bei Fehlern."""
+    api, hdr = _ha_api()
+    if not api:
+        return []
+    try:
+        r = requests.get(f"{api}/states", headers=hdr, timeout=(3, 7))
+        r.raise_for_status()
+        noetig = KI_FEATURE_DATEN | KI_FEATURE_ANHAENGE
+        return sorted([
+            {"entity_id": s["entity_id"],
+             "name": s.get("attributes", {}).get("friendly_name", s["entity_id"])}
+            for s in r.json()
+            if s["entity_id"].startswith("ai_task.")
+            and (int(s.get("attributes", {}).get("supported_features") or 0) & noetig) == noetig
+        ], key=lambda d: d["name"].lower())
+    except Exception as e:
+        print(f"HA KI-Dienste Fehler: {e}", flush=True)
+        return []
+
+def bild_typ(daten):
+    """MIME-Typ anhand der ersten Bytes (nicht anhand von Dateiname/Header des Browsers)."""
+    if daten[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if daten[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if daten[:4] == b"RIFF" and daten[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+def _ha_medien_hochladen(daten, typ):
+    """Legt ein Foto in der Medienablage von HA ab (wie der Upload im Medienbrowser) und gibt
+    die media_content_id zurück. Wirft bei Fehlern."""
+    api, hdr = _ha_api()
+    endung = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}[typ]
+    name = f"vorratsverwaltung_foto_{secrets.token_hex(8)}.{endung}"
+    r = requests.post(f"{api}/media_source/local_source/upload",
+                      headers={"Authorization": hdr["Authorization"]},  # Content-Type setzt requests (multipart)
+                      data={"media_content_id": "media-source://media_source/local"},
+                      files={"file": (name, daten, typ)}, timeout=(3, 30))
+    r.raise_for_status()
+    return r.json()["media_content_id"]
+
+def _ha_medien_loeschen(ids):
+    """Löscht hochgeladene Fotos wieder (nur per Websocket möglich). Fehler nur ins Log."""
+    token = os.environ.get("SUPERVISOR_TOKEN", "")
+    if not token or not ids:
+        return
+    ws = None
+    try:
+        import websocket  # websocket-client
+        ws = websocket.create_connection("ws://supervisor/core/websocket", timeout=7)
+        erste = json.loads(ws.recv())
+        if erste.get("type") == "auth_required":
+            ws.send(json.dumps({"type": "auth", "access_token": token}))
+            if json.loads(ws.recv()).get("type") != "auth_ok":
+                raise RuntimeError("Anmeldung fehlgeschlagen")
+        for i, mid in enumerate(ids, start=1):
+            ws.send(json.dumps({"id": i, "type": "media_source/local_source/remove", "media_content_id": mid}))
+            antwort = json.loads(ws.recv())
+            if not antwort.get("success"):
+                print(f"Foto-Import: {mid} nicht gelöscht: {antwort.get('error')}", flush=True)
+    except Exception as e:
+        print(f"Foto-Import: Fotos nicht gelöscht ({e}) – bitte im Medienbrowser entfernen: {ids}", flush=True)
+    finally:
+        if ws:
+            try: ws.close()
+            except Exception: pass
+
+def _ki_text_bereinigen(text):
+    """Entfernt Markdown-Reste, die manche Modelle trotz Anweisung liefern."""
+    zeilen = [z for z in str(text).replace("\r\n", "\n").split("\n") if not z.strip().startswith("```")]
+    return "\n".join(re.sub(r"\*\*|__", "", z) for z in zeilen).strip()
+
+def ki_rezept_aus_fotos(fotos, entity_id=""):
+    """fotos = [(bytes, mime), …] in Seitenreihenfolge. Gibt (text, fehler) zurück –
+    genau eins von beiden ist gesetzt."""
+    api, hdr = _ha_api()
+    if not api:
+        return None, "Der Foto-Import braucht Home Assistant mit einem KI-Dienst (AI Task)."
+    ids = []
+    try:
+        try:
+            for daten, typ in fotos:
+                ids.append(_ha_medien_hochladen(daten, typ))
+        except requests.HTTPError as e:
+            code = e.response.status_code
+            print(f"Foto-Import Upload HTTP {code}: {e.response.text[:200]}", flush=True)
+            if code in (401, 403):
+                return None, ("Home Assistant erlaubt der App nicht, Fotos in die Medienablage zu legen "
+                              f"(HTTP {code}).")
+            return None, f"Foto konnte nicht an Home Assistant übergeben werden (HTTP {code})."
+        except Exception as e:
+            print(f"Foto-Import Upload Fehler: {e}", flush=True)
+            return None, "Foto konnte nicht an Home Assistant übergeben werden."
+
+        payload = {"task_name": "Vorratsverwaltung: Rezept aus Foto", "instructions": KI_ANWEISUNG,
+                   "attachments": [{"media_content_id": mid, "media_content_type": typ}
+                                   for mid, (_, typ) in zip(ids, fotos)]}
+        if entity_id:
+            payload["entity_id"] = entity_id
+        try:
+            r = requests.post(f"{api}/services/ai_task/generate_data?return_response", headers=hdr,
+                              json=payload, timeout=(3, KI_TIMEOUT_S))
+        except requests.Timeout:
+            return None, f"Der KI-Dienst hat nicht innerhalb von {KI_TIMEOUT_S} Sekunden geantwortet."
+        except Exception as e:
+            print(f"Foto-Import KI Fehler: {e}", flush=True)
+            return None, "Der KI-Dienst ist nicht erreichbar."
+        if not r.ok:
+            try:
+                grund = r.json().get("message") or r.text
+            except ValueError:
+                grund = r.text
+            print(f"Foto-Import KI HTTP {r.status_code}: {grund[:300]}", flush=True)
+            return None, f"Der KI-Dienst hat einen Fehler gemeldet: {grund[:300]}"
+        try:
+            daten = (r.json().get("service_response") or {}).get("data")
+        except ValueError:
+            daten = None
+        if isinstance(daten, dict):  # falls ein Dienst trotzdem strukturiert antwortet
+            daten = "\n".join(str(v) for v in daten.values())
+        text = _ki_text_bereinigen(daten or "")
+        if not text or text.strip().upper().strip(".") == KI_KEIN_REZEPT:
+            return None, "Auf den Fotos hat der KI-Dienst kein Rezept erkannt."
+        return text[:200_000], None
+    finally:
+        _ha_medien_loeschen(ids)
+
+@app.route("/rezept/foto-import", methods=["POST"])
+def rezept_foto_import():
+    einkauf_count = Einkaufsliste.query.filter_by(erledigt=False).count()
+    dateien = [f for f in request.files.getlist("fotos") if f and f.filename is not None]
+    fotos, fehler = [], None
+    if not dateien:
+        fehler = "Bitte mindestens ein Foto auswählen."
+    elif len(dateien) > KI_FOTO_MAX_ANZAHL:
+        fehler = f"Höchstens {KI_FOTO_MAX_ANZAHL} Fotos pro Rezept."
+    else:
+        for nr, f in enumerate(dateien, start=1):
+            daten = f.read(KI_FOTO_MAX_BYTES + 1)
+            typ = bild_typ(daten)
+            if len(daten) > KI_FOTO_MAX_BYTES:
+                fehler = f"Foto {nr} ist zu groß (höchstens {KI_FOTO_MAX_BYTES // (1024 * 1024)} MB)."
+            elif not typ:
+                fehler = f"Foto {nr} ist kein JPEG-, PNG- oder WebP-Bild."
+            if fehler:
+                break
+            fotos.append((daten, typ))
+
+    text, ergebnis = "", None
+    if not fehler:
+        text, fehler = ki_rezept_aus_fotos(fotos, get_settings().ki_task_entity)
+        text = text or ""
+    if text:
+        ergebnis = rezept_aus_text(text) or {
+            "titel": "", "beschreibung": "", "portionen": 4, "zutaten": [], "anleitung": ""}
+        ergebnis["quelle"] = "foto"
+        if not ergebnis.get("zutaten") and not ergebnis.get("anleitung"):
+            flash("Der KI-Dienst hat Text geliefert, daraus ließ sich aber kein Rezept erkennen. Der Text steht "
+                  "oben im Textfeld – korrigieren und „Aus Text erkennen“ drücken.", "warning")
+    if fehler:
+        flash(fehler, "danger")
+    return render_template("rezept_web_import.html",
+        ergebnis=ergebnis, url="", text=text, fehler=fehler, debug=None, einheiten=EINHEITEN,
+        einkauf_count=einkauf_count, ki_dienste=ha_ki_dienste(), foto_max=KI_FOTO_MAX_ANZAHL)
 
 # ── Essensplaner Routen ────────────────────────────────────────────────────────
 
@@ -4790,6 +4986,9 @@ def einstellungen():
                 if f"scan_quelle_{q.id}" in request.form:
                     m = request.form.get(f"scan_quelle_{q.id}", "")
                     q.modus = m if m in SCAN_MODI else ""
+        if "ki_task_entity" in request.form:
+            ent = request.form.get("ki_task_entity", "").strip().lower()
+            s.ki_task_entity = ent if KI_ENTITY_RE.match(ent) else ""
         db.session.commit()
         flash("Einstellungen gespeichert.", "success")
         return redirect(url_for("einstellungen"))
@@ -4806,7 +5005,8 @@ def einstellungen():
         notify_dienste=notify_dienste, verwaltung=verwaltung,
         listen=listen, scan_status=SCAN_STATUS, im_ha=bool(os.environ.get("SUPERVISOR_TOKEN")),
         scan_quellen=ScanQuelle.query.order_by(ScanQuelle.name).all(), scan_modi_text=SCAN_MODI_TEXT,
-        ha_todo=ha_todo_listen(), ha_todo_status=HA_TODO_STATUS)
+        ha_todo=ha_todo_listen(), ha_todo_status=HA_TODO_STATUS,
+        ki_dienste=ha_ki_dienste())
 
 @app.route("/einstellungen/scanner/<int:id>/vergessen", methods=["POST"])
 def scan_quelle_vergessen(id):
@@ -6019,6 +6219,7 @@ def db_migrieren():
             ("ha_todo_einbuchen", "BOOLEAN DEFAULT 0"),
             ("scan_modus_hand", "VARCHAR(10) DEFAULT ''"),
             ("scan_modus_kamera", "VARCHAR(10) DEFAULT ''"),
+            ("ki_task_entity", "VARCHAR(100) DEFAULT ''"),
         ]:
             if tabelle_existiert("einstellungen") and not spalte_existiert("einstellungen", spalte):
                 cur.execute(f"ALTER TABLE einstellungen ADD COLUMN {spalte} {typ}")

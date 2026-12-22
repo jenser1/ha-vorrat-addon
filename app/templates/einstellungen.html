@@ -423,6 +423,30 @@
     <form method="post" id="sq-vergessen-{{ q.id }}" action="{{ url_for('scan_quelle_vergessen', id=q.id) }}" hidden></form>
     {% endfor %}
   </div>
+  <!-- KI-Dienst für den Foto-Import (Liste live aus der jeweiligen HA) -->
+  {% if ki_dienste or settings.ki_task_entity %}
+  <div class="card" id="ki">
+    <div class="card-title" style="margin-bottom:6px;">🤖 KI-Dienst für den Foto-Import</div>
+    <p style="color:var(--muted); font-size:0.82rem; margin-bottom:14px;">
+      Liest Rezepte von Fotos ab (<em>Rezept importieren → 📷 Rezept aus Fotos</em>). Zur Auswahl stehen die
+      KI-Dienste (AI Task) aus deinem Home Assistant, die Bilder annehmen.
+    </p>
+    <form method="post">
+      <div class="form-group" style="margin-bottom:16px;">
+        <select name="ki_task_entity" style="width:100%;">
+          <option value="">— bevorzugter KI-Dienst von Home Assistant —</option>
+          {% for k in ki_dienste %}
+          <option value="{{ k.entity_id }}" {{ 'selected' if settings.ki_task_entity == k.entity_id }}>{{ k.name }} ({{ k.entity_id }})</option>
+          {% endfor %}
+          {% if settings.ki_task_entity and settings.ki_task_entity not in ki_dienste|map(attribute='entity_id')|list %}
+          <option value="{{ settings.ki_task_entity }}" selected>⚠️ {{ settings.ki_task_entity }} (nicht gefunden)</option>
+          {% endif %}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%;">💾 KI-Dienst speichern</button>
+    </form>
+  </div>
+  {% endif %}
 
   <!-- Verwaltung: Lagerorte / Kategorien / Einheiten -->
   <div class="card" id="verwaltung">

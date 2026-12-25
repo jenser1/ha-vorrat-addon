@@ -416,12 +416,23 @@
           <option value="{{ l.id }}" {{ 'selected' if settings.scan_liste_id == l.id }}>{{ l.name }}</option>
           {% endfor %}
         </select>
+        <span style="color:var(--muted); font-size:0.78rem;">Gilt für Produkte ohne eigenes Geschäft (einstellbar auf der Produktseite).</span>
       </div>
       <button type="submit" class="btn btn-primary" style="width:100%;">💾 Scanner-Einstellungen speichern</button>
     </form>
     {% for q in scan_quellen %}
     <form method="post" id="sq-vergessen-{{ q.id }}" action="{{ url_for('scan_quelle_vergessen', id=q.id) }}" hidden></form>
     {% endfor %}
+  </div>
+
+  <!-- Umstieg von Grocy -->
+  <div class="card" id="import">
+    <div class="card-title" style="margin-bottom:6px;">📥 Import aus Grocy</div>
+    <p style="color:var(--muted); font-size:0.82rem; margin-bottom:14px;">
+      Umstieg von Grocy: Produkte mit Barcodes, Bestand mit MHD, Lagerorte, Mindestmengen, Preise und Geschäfte übernehmen –
+      mit Vorschau, bevor etwas gespeichert wird.
+    </p>
+    <a href="{{ url_for('grocy_import') }}" class="btn btn-ghost" style="width:100%; box-sizing:border-box;">📥 Import vorbereiten</a>
   </div>
 
   <!-- Verwaltung: Lagerorte / Kategorien / Einheiten -->

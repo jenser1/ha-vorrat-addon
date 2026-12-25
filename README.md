@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/2beb3bbe-1006-4bad-8492-f8aa60174484
 **Inhalt:** [Funktionen](#-funktionen) · [Installation](#-installation) · [Auf dem Handy](#-auf-dem-handy) ·
 [Barcode & Scanner](#-barcode--scanner) · [Einkaufsliste in Home Assistant](#-einkaufsliste-in-home-assistant) ·
 [Küchen-Timer in Home Assistant](#-küchen-timer-in-home-assistant) · [Sensoren & Dashboard](#-sensoren--dashboard) ·
-[Daten & Speicherbedarf](#-daten--speicherbedarf) · [Was als Nächstes kommt](#-was-als-nächstes-kommt) ·
+[Umstieg von Grocy](#-umstieg-von-grocy) · [Daten & Speicherbedarf](#-daten--speicherbedarf) · [Was als Nächstes kommt](#-was-als-nächstes-kommt) ·
 [Mitmachen](#-mitmachen--feedback) · [Changelog](#-changelog)
 
 ---
@@ -33,6 +33,7 @@ https://github.com/user-attachments/assets/2beb3bbe-1006-4bad-8492-f8aa60174484
 - Produkte mit Menge, Einheit, Lagerort und Kategorie – die Menge änderst du direkt in der Übersicht mit ➖ / ➕
 - **MHD im Blick:** farbige Warnung (grün / gelb / rot / grau). Gleiche Produkte mit verschiedenem MHD stehen in einer
   Zeile mit Gesamtmenge und je MHD einem Schildchen („2 × 20.10.2027“)
+- **Gesamtpreis:** je Produkt und für den ganzen Vorrat, auch je Kategorie oder Lagerort (für Produkte mit Preis)
 - **Mindestmengen:** Warnung, wenn ein Produkt knapp wird – gezählt über alle MHD und Lagerorte; auf Wunsch kommt es
   dann gleich auf die Einkaufsliste
 - **⚖️ Packungsinhalt:** z. B. 500 g je Packung – die Übersicht zeigt dann „3 Packung · à 500 g · 1,5 kg“
@@ -49,6 +50,7 @@ https://github.com/user-attachments/assets/2beb3bbe-1006-4bad-8492-f8aa60174484
   einem Handscanner – Name, Packungsinhalt, Nährwerte und Bild kommen aus Open Food Facts. Ein schon bekannter Barcode
   bucht nur die Menge zu
 - **Scannen an der Suche:** 📷 in der Übersicht – das Produkt öffnet sich direkt
+- **Mehrere Barcodes pro Produkt** – z. B. je Marke einer; ein 6er-Pack bucht auf Wunsch gleich 6
 - **Unbekannter Barcode** (z. B. eine andere Marke): einem vorhandenen Produkt zuordnen statt neu anlegen
 - **📟 Scan-Station** fürs Küchen-Tablet: Modus wählen, dann bucht jeder Scan sofort – ein, aus oder auf die Einkaufsliste
 - **🔌 Scanner an Home Assistant** (z. B. ESP32): bucht ohne Handy, auch wenn die App nirgends offen ist
@@ -60,6 +62,9 @@ https://github.com/user-attachments/assets/2beb3bbe-1006-4bad-8492-f8aa60174484
 - **Mehrere Listen** – z. B. Edeka, Aldi, Drogerie – mit Drag & Drop und Preisen (Einzelpreis × Menge = Gesamtpreis)
 - **Abhaken & einbuchen:** Gekauftes landet mit einem Klick im Vorrat. Jeder Eintrag kennt sein Produkt; passt einer zu
   keinem, wählst du beim Einbuchen ein vorhandenes Produkt oder legst ein neues an
+- **Preis und Geschäft je Produkt:** einmal auf der Produktseite eintragen – dann landet es beim Scan und beim
+  automatischen Nachkaufen auf der richtigen Liste, gleich mit Preis. Ein auf der Liste geänderter Preis wird beim
+  Produkt gespeichert
 - **⚡ Auto:** alles unter Mindestmenge auf die Liste – per Knopf oder automatisch beim Ausbuchen
 - **Per Scan:** leere Packung scannen → steht auf der Liste. Im Laden mit „📷 Abhaken“ abhaken, zu Hause mit
   „📦 Alle buchen“ einbuchen
@@ -97,6 +102,7 @@ https://github.com/user-attachments/assets/2beb3bbe-1006-4bad-8492-f8aa60174484
   ([so geht's](#-küchen-timer-in-home-assistant))
 
 ### 🏠 Außerdem
+- **📥 Umstieg von Grocy:** Produkte, Barcodes, Bestand mit MHD und Lagerorte übernehmen ([so geht's](#-umstieg-von-grocy))
 - **Sensoren** für Dashboard und Automationen – abgelaufen, bald ablaufend, Einkaufsliste u. a.
   ([Übersicht](#-sensoren--dashboard))
 - **Aussehen:** ☀️ Hell, 🌙 Dunkel, 🏠 Wie Home Assistant (übernimmt live dein HA-Theme samt Hintergrund) oder
@@ -179,11 +185,23 @@ iPhone), im Browser die Kamera.
   dazu – auf Wunsch mit eigenem MHD.
 - **Suche in der Übersicht:** 📷 antippen – das Produkt öffnet sich direkt. Die Suche findet Produkte auch über die
   eingetippte EAN oder einen Handscanner.
-- **Produktseite:** 📷 neben dem Feld „Barcode (EAN)“ trägt den Barcode eines vorhandenen Produkts nach.
+- **Produktseite:** Unter „Barcodes (EAN)“ trägst du beliebig viele Barcodes ein, siehe
+  [Mehrere Barcodes pro Produkt](#mehrere-barcodes-pro-produkt).
 - **Einkaufsliste:** 📷 bei „Artikel hinzufügen“ setzt eine leere Packung auf die Liste; „📷 Abhaken“ hakt im Laden je
   Scan eine Packung ab.
 - **Unbekannter Barcode** (z. B. eine andere Marke): „➕ Neu anlegen“ oder „🔗 Vorhandenem Produkt zuordnen“ – dann
-  gehört er künftig zu diesem Produkt. Jedes Produkt hat einen Barcode; ein neuer ersetzt nach Rückfrage den alten.
+  gehört er künftig zu diesem Produkt, zusätzlich zu den Barcodes, die es schon hat.
+
+#### Mehrere Barcodes pro Produkt
+Zwei Marken Mehl, einzelne Packung und 6er-Pack: Alle Barcodes können zum selben Produkt gehören. Auf der Produktseite
+(Klick auf den Namen) unter „Barcodes (EAN)“ mit **📷 Barcode scannen** oder **➕ Weiterer Barcode** ergänzen, dann
+**💾 Speichern**. Je Barcode kannst du dazu angeben:
+
+- **Bezeichnung** – nur für dich, z. B. „Marke B, 6er-Pack“.
+- **Menge je Scan** – so viel bucht ein Scan, beim Ein- und beim Ausbuchen. Beim 6er-Pack also `6`. Bleibt das Feld leer,
+  zählt eine Packung, bei Produkten in g/kg/ml/l die Packungsgröße aus Open Food Facts.
+
+Die Barcodes gelten für das ganze Produkt, also für alle MHD und Lagerorte.
 
 ### 📟 Scan-Station
 Eine eigene Seite zum Ein- und Ausbuchen am Stück, z. B. auf einem Tablet in der Küche (Seitenleiste → *Scan-Station*,
@@ -248,7 +266,8 @@ Praxistipps:
 - **Unter Mindestmenge automatisch auf die Einkaufsliste:** Fällt ein Produkt beim Ausbuchen (per Scan oder mit ➖ in
   der App) unter seine Mindestmenge, kommt es mit der fehlenden Menge auf die Liste – wenn es nicht schon auf einer
   Liste steht. Produkte ohne Mindestmenge kommen nie automatisch auf die Liste.
-- **Ziel-Liste:** wohin Scans und automatische Einträge kommen (Standard: die älteste Liste).
+- **Ziel-Liste:** wohin Scans und automatische Einträge kommen (Standard: die älteste Liste). Hat ein Produkt auf seiner
+  Produktseite ein **Geschäft**, kommt es stattdessen auf dessen Liste.
 
 #### Modus je Scanner
 Hier steht jeder Scanner mit seinem Namen und bekommt auf Wunsch einen festen Modus, der für jeden seiner Scans gilt:
@@ -271,10 +290,12 @@ Gilt für die Scan-Station und für Scanner an Home Assistant gleichermaßen:
   Eintrag gleich abgehakt; Freitext-Einträge bleiben stehen.
 - **🛒 Einkaufsliste** (`liste`) – das Produkt kommt auf die Liste: mit der Menge, die bis zur Mindestmenge fehlt, sonst
   eine Packung – und nie doppelt.
-- **Wie viel?** Eine Packung je Scan – bei Produkten in g/kg/ml/l die Packungsgröße aus Open Food Facts.
+- **Wie viel?** Die [Menge je Scan](#mehrere-barcodes-pro-produkt), die beim Barcode eingetragen ist – sonst eine Packung,
+  bei Produkten in g/kg/ml/l die Packungsgröße aus Open Food Facts.
 - **Mehrere Zeilen** eines Produkts (anderes MHD, anderer Lagerort): gebucht wird dieselbe Zeile wie beim Scan in der
   App – zuerst Zeilen mit Bestand, Eingefrorenes, Eingekochtes und Gefrierfach nur, wenn sonst nichts da ist, dann die mit
-  dem frühesten MHD. Bestand und Mindestmenge gelten für das ganze Produkt.
+  dem frühesten MHD. Reicht diese Zeile beim Ausbuchen mehrerer Packungen nicht, kommt der Rest aus den nächsten.
+  Bestand und Mindestmenge gelten für das ganze Produkt.
 
 ### Automationen: Event und Beispiele
 Für Scanner ohne festen Modus, für wechselnde Modi und für Ansagen. Die App lauscht auf das **Event `vorrat_scan`**:
@@ -283,7 +304,7 @@ Für Scanner ohne festen Modus, für wechselnde Modi und für Ansagen. Die App l
 |------|---------|-----------|
 | `barcode` | ja | der gescannte Code (EAN/UPC, nur Ziffern) |
 | `modus` | ja¹ | `aus` = leer/verbraucht · `ein` = aufgefüllt · `liste` = auf die Einkaufsliste |
-| `menge` | nein | Menge in der Einheit des Produkts; ohne Angabe eine Packung |
+| `menge` | nein | Menge in der Einheit des Produkts; ohne Angabe die Menge je Scan des Barcodes, sonst eine Packung |
 | `quelle` | nein | Name des Scanners – kommt in der Rückmeldung zurück; der Scanner erscheint damit unter [Modus je Scanner](#modus-je-scanner) |
 
 ¹ Nicht nötig, wenn der Scanner (`quelle`) einen festen Modus hat – der gilt dann immer, auch wenn das Event einen anderen `modus` mitschickt.
@@ -537,12 +558,54 @@ entities:
 
 ---
 
+## 📥 Umstieg von Grocy
+
+Du nutzt bisher Grocy? Unter **Einstellungen → „📥 Import aus Grocy“** holst du deine Daten in die Vorratsverwaltung.
+In Grocy wird dabei nichts geändert.
+
+1. **API-Schlüssel anlegen:** in Grocy oben rechts auf 🔧 → **API-Schlüssel verwalten** → **Hinzufügen**, dann den
+   Schlüssel kopieren
+2. **Port freigeben**, wenn Grocy als App in Home Assistant läuft: **Einstellungen → Apps → Grocy → Konfiguration →
+   Netzwerk**, einen Port eintragen (z. B. `9192`), speichern und Grocy neu starten
+3. **Verbinden:** in der Vorratsverwaltung die Adresse `http://IP-ADRESSE:PORT` und den Schlüssel eintragen. Ist in der
+   Grocy-App `ssl` eingeschaltet, beginnt die Adresse mit `https://` – mit einer IP-Adresse brauchst du dann das Häkchen
+   „Zertifikat nicht prüfen“
+4. **Vorschau prüfen:** Einheiten zuordnen und je Produkt wählen, was passieren soll. Erst danach wird gespeichert
+
+Die Adresse der Grocy-Seite in der Seitenleiste von Home Assistant funktioniert für den Import nicht. Der Schlüssel wird
+nur für den Abruf benutzt und nicht gespeichert; danach kannst du ihn in Grocy löschen und den Port wieder schließen.
+
+| Aus Grocy | In der Vorratsverwaltung |
+|---|---|
+| Produkt, Beschreibung, Produktgruppe | Produkt, Notiz, Kategorie |
+| Barcodes, auch mehrere | Barcodes mit Menge je Scan – nur solche aus Ziffern |
+| Bestand | je MHD und Lagerort eine Zeile; „läuft nie ab“ wird zu „kein MHD“ |
+| Geöffnete Packung | angebrochen |
+| Mindestbestand | Mindestmenge |
+| Letzter Einkaufspreis | Preis |
+| Geschäft (Standard, sonst das vom letzten Einkauf) | Einkaufsliste mit diesem Namen; fehlt sie, wird sie angelegt |
+| Lagerort, Gefrierschrank | Lagerort, ❄️ Gefrierfach (nur bei neu angelegten Lagerorten) |
+| Umrechnung, z. B. 1 Packung = 500 g | Packungsinhalt |
+| Rezepte, Einkaufslisten, Bilder, Aufgaben | werden nicht übernommen |
+
+**Schon vorhandene Produkte** erkennt die App am Barcode oder am Namen. Bei **„Bestand dazubuchen“** kommt die Menge aus
+Grocy zum vorhandenen Bestand dazu. Führst du ein Produkt schon in beiden Apps, wähle „nur Barcodes, Preis &
+Geschäft“, sonst zählt es doppelt. Ein Preis oder Geschäft, das in der App schon eingetragen ist, bleibt unverändert. Inaktive Produkte und Oberprodukte ohne eigenen Bestand sind abgewählt. Startest du den Import später
+noch einmal, sind alle schon übernommenen Produkte ebenfalls abgewählt.
+
+**Zurück zum alten Stand:** Vor jedem Import sichert die App ihre Datenbank nach
+`/share/vorratsverwaltung/sicherungen/` (die letzten fünf bleiben). Zum Zurückholen die App stoppen, `vorrat.db` im
+Ordner darüber durch die Sicherung ersetzen (z. B. über die App „Samba share“) und die App wieder starten. Änderungen
+seit dem Import gehen dabei verloren.
+
+---
+
 ## 💾 Daten & Speicherbedarf
 
 Datensparsam und komplett **lokal** – kein Konto, keine Cloud, keine Telemetrie.
 
 **Wo liegen die Daten?** Alles im HA-Ordner `/share/vorratsverwaltung/`: `vorrat.db` (SQLite-Datenbank), `bilder/`
-(Produktfotos) und `.secret_key`. Dadurch bleiben die Daten bei Updates erhalten und sind in HA-Backups enthalten.
+(Produktfotos), `sicherungen/` (Datenbank vor einem Import aus Grocy) und `.secret_key`. Dadurch bleiben die Daten bei Updates erhalten und sind in HA-Backups enthalten.
 
 | Größe / Ressource | Wert |
 |---|---|
@@ -562,8 +625,8 @@ und **Open Food Facts** (kleine JSON-Antwort + optional 1 Bild, max. 5 MB).
 
 ## 🧭 Was als Nächstes kommt
 
-Die App wird laufend erweitert. Woran wir gerade arbeiten und was geplant ist – aktuell vor allem rund um den
-**Barcode-Scan** und **Behälter mit QR-Code** fürs Eingefrorene und Eingekochte – steht in der
+Die App wird laufend erweitert. Woran wir gerade arbeiten und was geplant ist – aktuell vor allem
+**Übersetzungen** und **Behälter mit QR-Code** fürs Eingefrorene und Eingekochte – steht in der
 **[ROADMAP.md](ROADMAP.md)**. Wünsche und Ideen dazu gern als Issue!
 
 ---
@@ -592,7 +655,34 @@ Hier stehen die **aktuelle und die vorherige Version**. Alle älteren Versionen 
 Version schon fertig ist – stehen in der **[CHANGELOG.md](CHANGELOG.md)**.
 Home Assistant zeigt beim Update der App automatisch die neuen Einträge an.
 
-### 2.1.0 – aktuelle Version
+### 2.2.0 – aktuelle Version
+
+#### 💶 Preis und Geschäft am Produkt
+- Jedes Produkt kann einen Preis und ein Geschäft haben. Das Geschäft ist eine deiner Einkaufslisten, z. B. „Edeka“ oder „Aldi“. Beides gilt für das ganze Produkt, also für alle MHD und Lagerorte
+- Ein Scan auf die Einkaufsliste (Scan-Station, Scanner über Home Assistant) und das automatische Nachkaufen setzen das Produkt auf die Liste seines Geschäfts. Ohne Geschäft gilt wie bisher die Ziel-Liste aus den Einstellungen
+- 🛒 in der Übersicht wählt das Geschäft des Produkts vor; „⚡ Auto“ auf einer Liste lässt Produkte aus, die zu einem anderen Geschäft gehören
+- Der Preis steht gleich auf der Einkaufsliste, auch bei Zutaten aus Rezepten, und lässt sich dort wie bisher ändern – ein geänderter Preis wird auch beim Produkt gespeichert. Bei g/kg und ml/l gibst du ihn je kg bzw. je Liter ein
+- Die Übersicht zeigt bei jedem Produkt den Gesamtpreis (Menge × Preis) und oben die Summe über den ganzen Vorrat – mit Filter die Summe der Auswahl, z. B. nur für den Keller. Produkte ohne Preis zählen nicht mit, ihre Anzahl steht dabei
+- Behoben: Die Übersicht der Einkaufslisten zeigte die Summe einer Liste nie an
+
+#### 📥 Import aus Grocy
+- Umstieg von Grocy unter Einstellungen → „📥 Import aus Grocy“: Adresse und API-Schlüssel eintragen, Vorschau prüfen, übernehmen. In Grocy wird nichts geändert, der Schlüssel wird nicht gespeichert
+- Übernommen werden Produkte mit allen Barcodes (auch mit der Menge je Scan), der Bestand mit MHD und Lagerort, angebrochene Packungen, Mindestmengen, der letzte Preis, das Geschäft (als Einkaufsliste), Produktgruppen als Kategorien, Beschreibungen als Notiz und – wenn in Grocy hinterlegt – der Packungsinhalt, z. B. 500 g. Neue Lagerorte, die in Grocy Gefrierschränke sind, werden als ❄️ Gefrierfach markiert
+- In der Vorschau lässt sich jede Einheit zuordnen und je Produkt wählen: neu anlegen, Bestand zum vorhandenen Produkt dazubuchen, nur Barcodes, Preis und Geschäft übernehmen oder auslassen. Vorhandene Produkte erkennt die App am Barcode oder am Namen
+- Ein zweiter Import übernimmt schon importierte Produkte nicht noch einmal
+- Vorher sichert die App ihre Datenbank nach `/share/vorratsverwaltung/sicherungen/`; geht etwas schief, wird nichts übernommen
+- Nicht dabei: Rezepte, Einkaufslisten, Bilder und Aufgaben
+
+#### 📷 Mehrere Barcodes pro Produkt
+- Ein Produkt kann beliebig viele Barcodes haben, z. B. verschiedene Marken oder Packungsgrößen – auf der Produktseite scannen, eintippen oder mit ✕ entfernen. Jeder davon findet das Produkt: beim Scan, in der Suche, auf der Einkaufsliste, in der Scan-Station und mit Scannern über Home Assistant
+- Zu jedem Barcode lassen sich auf Wunsch eine Bezeichnung und die Menge je Scan eintragen: Ein 6er-Pack bucht dann gleich 6. Bei Produkten in g/kg/ml/l ersetzt die Menge die Packungsgröße aus Open Food Facts – praktisch, wenn das Produkt dort fehlt
+- Die Barcodes gelten für das ganze Produkt, also für alle MHD und Lagerorte. Auch umgelagerte Teilmengen findet der Scan jetzt
+- Einen unbekannten Barcode einem vorhandenen Produkt zuordnen: Er kommt dazu, statt nach Rückfrage den alten zu ersetzen
+- Bucht ein Scan mehrere Packungen auf einmal aus und reicht die Zeile mit dem frühesten MHD nicht, kommt der Rest aus den nächsten Zeilen
+- „Übernehmen“ bei der Open-Food-Facts-Suche ändert einen schon eingetragenen Barcode nicht mehr
+- Vorhandene Barcodes werden beim ersten Start automatisch übernommen
+
+### 2.1.0 – vorherige Version
 
 #### 🔄 Einkaufslisten in Home Assistant
 - Jede Einkaufsliste der App lässt sich mit einer eigenen To-do-Liste von Home Assistant abgleichen, z. B. „Edeka“ mit der eingebauten Einkaufsliste und „Aldi“ mit einer Liste „Aldi“ – einstellbar unter Einstellungen, die Auswahl kommt live aus der eigenen HA (weitere To-do-Listen legt man in HA z. B. mit „Lokale To-do-Liste“ an)
@@ -620,32 +710,3 @@ Home Assistant zeigt beim Update der App automatisch die neuen Einträge an.
 - **ESP32-Scanner mit ESPHome** erscheinen nach dem ersten Scan von selbst unter ihrem Gerätenamen (Event `esphome.barcode_scanned`). Mit festem Modus bucht die App direkt – ganz ohne Automation. Ohne festen Modus bucht sie nichts selbst, damit eine vorhandene Automation nicht doppelt zählt
 - **Andere Scanner über Home Assistant** erscheinen, sobald sie im Event `vorrat_scan` eine `quelle` mitschicken (z. B. `Küche`); ein fester Modus gilt dann statt `modus` aus dem Event, die Automation braucht keinen Modus-Helfer mehr
 - Ohne festen Modus bleibt alles wie bisher. Kommt gar kein Modus an, sagt die Rückmeldung, wo er fehlt; `vorrat_scan_ergebnis` enthält dazu `modus_fest`. Nicht mehr gebrauchte Scanner lassen sich mit ✕ aus der Liste nehmen
-
-### 2.0.6 – vorherige Version
-
-#### 📷 Scanner über Home Assistant
-- Neues Event `vorrat_scan`: Ein Scanner an Home Assistant (ESP32 mit ESPHome, USB-Scanner) bucht direkt – Modus `aus` (leer/verbraucht), `ein` (aufgefüllt) oder `liste` (auf die Einkaufsliste), optional mit `menge`
-- Nach jedem Scan antwortet die App mit dem Event `vorrat_scan_ergebnis` (Status, Produkt, neuer Bestand, fertiger Satz für eine Ansage, dazu ein kurzer Satz `meldung_kurz` wie „Milch, jetzt 3“ fürs Einscannen am Stück) – z. B. für eine Sprachausgabe oder eine LED am Scanner
-- Mehrere Zeilen eines Produkts (anderes MHD, anderer Lagerort): gebucht wird dieselbe Zeile wie beim Scan in der App – zuerst Zeilen mit Bestand, Eingefrorenes, Eingekochtes und Gefrierfach nur, wenn sonst nichts da ist, dann die mit dem frühesten MHD. Bestand und Mindestmenge gelten fürs ganze Produkt
-- Unbekannte Barcodes legen nichts an, sondern werden als „unbekannt“ gemeldet (mit dem Namen aus Open Food Facts, falls bekannt)
-- `ein` hakt einen fest verknüpften Eintrag auf der Einkaufsliste gleich ab; Freitext-Einträge bleiben stehen
-- Doppel-Lesungen (gleicher Code, gleicher Modus innerhalb von 2 Sekunden) zählen nur einmal
-- Die App verbindet sich nach einem Neustart von Home Assistant von selbst wieder; Verbindungsstatus und letzter Scan stehen in den Einstellungen
-- Anleitung in der README: Scanner ohne Löten (M5Stack Atom Lite + Atomic QRCode2 Base, im Alltag erprobt) und Beispiel-Automationen für Modus per Fernbedienung, Einscannen am Stück und Ansagen
-
-#### 🛒 Unter Mindestmenge automatisch auf die Einkaufsliste
-- Neue Einstellung: Fällt ein Produkt beim Ausbuchen (Scan oder ➖ in der App) unter seine Mindestmenge, kommt es mit der fehlenden Menge auf die Liste – wenn es nicht schon auf einer Liste steht
-- Ziel-Liste für Scans und automatische Einträge wählbar (Standard: die älteste Liste)
-- „⚡ Auto“, Scan und die neue Einstellung nutzen dieselbe Logik (Mindestmenge je Produkt über alle MHD-Zeilen)
-
-#### 📷 Einkaufsliste per Scan
-- **Leere Packung scannen → steht auf der Liste:** Neuer 📷-Knopf bei „Artikel hinzufügen“. Das Produkt kommt verknüpft auf die Liste – mit der Menge, die bis zur Mindestmenge fehlt, sonst eine Packung. Steht es schon drauf, kommt es nicht doppelt. Ein unbekannter Barcode trägt den Namen aus Open Food Facts ins Eingabefeld ein
-- **Im Laden scannen → abgehakt:** Neuer Knopf „📷 Abhaken“ bei „Zu kaufen“. Jeder Scan hakt eine Packung ab: Stehen 3 Milch auf der Liste, bleiben nach dem ersten Scan 2 offen. Eingebucht wird zu Hause wie gewohnt mit „📦 Alle buchen“
-- Steht das gescannte Produkt nicht auf der Liste, fragt die App nach und trägt es auf Wunsch als gekauft ein
-- Ein Freitext-Eintrag mit genau gleichem Namen wird beim Abhaken mit dem gescannten Produkt verknüpft, damit „📦 Alle buchen“ es dorthin bucht
-- Der Scanner an Home Assistant (Modus `liste`) nutzt dieselbe Mengen-Logik
-
-#### 🐛 Fehlerbehebungen
-- Scan in der App: Liegt ein Produkt auch in einem als Gefrierfach markierten Lagerort, landet eine frisch gescannte Packung nicht mehr dort, sondern in der frischen Zeile – wie schon bei Eingefrorenem und Eingekochtem
-
-🙏 Den Scanner über Home Assistant und das automatische Nachkaufen hat [@Wambo86](https://github.com/Wambo86) beigesteuert – danke!

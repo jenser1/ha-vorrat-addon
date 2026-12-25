@@ -33,7 +33,7 @@
   {% for l in listen %}
   {% set offene = l.items|selectattr("erledigt","equalto",false)|list %}
   {% set erledigte = l.items|selectattr("erledigt","equalto",true)|list %}
-  {% set preis = l.items|selectattr("preis")|sum(attribute="preis") %}
+  {% set preis = l.items|selectattr("gesamtpreis")|sum(attribute="gesamtpreis") %}
   <div class="card" style="margin-bottom:0;">
     <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px;">
       <div>
@@ -52,7 +52,7 @@
       <span>📋 {{ offene|length }} offen</span>
       <span>✅ {{ erledigte|length }} erledigt</span>
       {% if preis > 0 %}
-      <span>💶 {{ "%.2f"|format(preis) }} €</span>
+      <span>💶 {{ "%.2f"|format(preis)|replace(".", ",") }} {{ waehrung_symbol }}</span>
       {% endif %}
     </div>
 

@@ -7,7 +7,8 @@
      opt.onWahl(p)  gewähltes Produkt {id, name, einheit, lagerort, menge_text, barcode}
      opt.extra      weitere Knöpfe darunter: [{text, klasse, onclick}]
 
-   barcodeZuordnen(url, produktId, melden) → Promise: Antwort des Servers oder null (Ersetzen abgelehnt) */
+   barcodeZuordnen(url, produktId, melden) → Promise: Antwort des Servers. Der Barcode kommt zu den
+     vorhandenen des Produkts dazu */
 
 function _zuordnenNorm(t) {
   return String(t || '').normalize('NFC').toLowerCase().replace(/ß/g, 'ss').replace(/\s+/g, ' ').trim();
@@ -114,19 +115,13 @@ function produktAuswahl(box, opt) {
 async function barcodeZuordnen(url, produktId, melden) {
   var body = 'produkt_id=' + encodeURIComponent(produktId) + (melden ? '&melden=1' : '');
   var csrf = document.querySelector('meta[name="csrf-token"]');
-  for (var ersetzen = false; ; ersetzen = true) {
-    var r = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-Token': csrf ? csrf.content : '' },
-      body: body + (ersetzen ? '&ersetzen=1' : '') });
-    var d = await r.json().catch(function () {
-      throw new Error(r.status === 400 ? 'Sitzung abgelaufen – bitte die Seite neu laden.' : 'Serverfehler (' + r.status + ').');
-    });
-    if (r.status === 409 && !ersetzen) {
-      if (!confirm(d.frage)) return null;
-      continue;
-    }
-    if (!r.ok) throw new Error(d.fehler || 'Fehler');
-    return d;
-  }
+  var r = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-CSRF-Token': csrf ? csrf.content : '' },
+    body: body });
+  var d = await r.json().catch(function () {
+    throw new Error(r.status === 400 ? 'Sitzung abgelaufen – bitte die Seite neu laden.' : 'Serverfehler (' + r.status + ').');
+  });
+  if (!r.ok) throw new Error(d.fehler || 'Fehler');
+  return d;
 }

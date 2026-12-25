@@ -78,6 +78,15 @@
         <div style="font-size:0.78rem; color:var(--muted);">Mindestmenge: {{ p.mindestmenge|int if p.mindestmenge == p.mindestmenge|int else p.mindestmenge }} {{ p.einheit }}</div>
         {% endif %}
 
+        {% if p.preis is not none or p.kauf_liste %}
+        <div style="font-size:0.78rem; color:var(--muted); margin-top:4px;">
+          {% if p.preis is not none %}💶 {{ p|produktpreis }} {{ waehrung_symbol }} je {{ p.einheit|preis_je }}{% if p.wert %} · zusammen <strong style="color:var(--text);">{{ p.wert|betrag }} {{ waehrung_symbol }}</strong>{% endif %}
+          {%- if p.wert_alle > (p.wert or 0) %} (alle MHD und Lagerorte: {{ p.wert_alle|betrag }} {{ waehrung_symbol }}){% endif %}{% endif %}
+          {%- if p.preis is not none and p.kauf_liste %} · {% endif %}
+          {%- if p.kauf_liste %}🛒 <a href="{{ url_for('einkauf_liste', liste_id=p.kauf_liste.id) }}" style="color:inherit;">{{ p.kauf_liste.name }}</a>{% endif %}
+        </div>
+        {% endif %}
+
         <!-- Angebrochen-Balken -->
         <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border);">
           {% if p.ist_angebrochen %}

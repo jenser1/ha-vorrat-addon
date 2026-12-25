@@ -19,10 +19,10 @@
     <select name="einheit" id="einheit-wahl" onchange="inhaltUmschalten()">
       {% set einheiten = einheiten or ['Stück', 'g', 'kg', 'ml', 'l', 'Packung', 'Dose', 'Flasche', 'Tüte'] %}
       {% if produkt and produkt.einheit and produkt.einheit not in einheiten %}
-        <option value="{{ produkt.einheit }}" selected>{{ produkt.einheit }}</option>
+        <option value="{{ produkt.einheit }}" data-preis-je="{{ produkt.einheit|preis_je }}" selected>{{ produkt.einheit }}</option>
       {% endif %}
       {% for e in einheiten %}
-        <option value="{{ e }}" {{ 'selected' if produkt and produkt.einheit == e }}>{{ e }}</option>
+        <option value="{{ e }}" data-preis-je="{{ e|preis_je }}" {{ 'selected' if produkt and produkt.einheit == e }}>{{ e }}</option>
       {% endfor %}
     </select>
   </div>
@@ -49,6 +49,28 @@
     <label>Mindestmenge</label>
     <input type="number" name="mindestmenge" step="any" min="0"
       value="{% if produkt %}{{ produkt.mindestmenge|int if produkt.mindestmenge == produkt.mindestmenge|int else produkt.mindestmenge }}{% else %}1{% endif %}">
+  </div>
+
+  <!-- Preis und Geschäft gelten fürs ganze Produkt (alle MHD und Lagerorte); Geschäft = Einkaufsliste -->
+  <div class="form-group">
+    <label for="f-preis">Preis je <span id="preis-je">{{ (produkt.einheit if produkt else '')|preis_je }}</span> ({{ waehrung_symbol }})
+      <span style="font-size:0.75rem; color:var(--muted); font-weight:400;">(optional)</span>
+    </label>
+    <input type="text" name="preis" id="f-preis" inputmode="decimal" autocomplete="off" maxlength="12"
+      value="{{ produkt|produktpreis }}" placeholder="0,00">
+    <span style="font-size:0.72rem; color:var(--muted);">Steht dann gleich auf der Einkaufsliste. Änderst du ihn dort, gilt er auch hier.</span>
+  </div>
+
+  <div class="form-group">
+    <label for="f-geschaeft">Geschäft / Einkaufsliste</label>
+    <select name="kauf_liste_id" id="f-geschaeft">
+      <option value="">— egal —</option>
+      {% for l in kauf_listen or [] %}
+        <option value="{{ l.id }}" {{ 'selected' if produkt and produkt.liste_id == l.id }}>{{ l.name }}</option>
+      {% endfor %}
+    </select>
+    <span style="font-size:0.72rem; color:var(--muted);">Dorthin kommt es beim Scan und beim automatischen Nachkaufen.
+      „egal“ = Ziel-Liste aus den Einstellungen.</span>
   </div>
 
   <div class="form-group">
@@ -96,7 +118,49 @@
     {% endif %}
   </div>
 
-  <!-- Barcode: wird beim Scan gefüllt; macht das Produkt per Scan und über die Suche auffindbar -->
+  {% if produkt %}
+  <!-- Barcodes: beliebig viele je Produkt, je Zeile Barcode + Bezeichnung + Menge je Scan. Die erste Zeile ist
+       auch die Vorlage für neue; Zeilen ohne Barcode zählen beim Speichern nicht -->
+  <div class="form-group" style="grid-column: 1 / -1;">
+    <label>Barcodes (EAN)
+      <span style="font-size:0.75rem; color:var(--muted); font-weight:400;">(optional – z. B. je Marke oder Packungsgröße einer)</span>
+    </label>
+    <input type="hidden" name="bc_liste" value="1">
+    <style>
+      .bc-zeile { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:6px 0; border-bottom:1px solid var(--border); }
+      .bc-zeile input { min-width:0; width:auto; }
+      .bc-zeile .bc-code { flex:2 1 150px; }
+      .bc-zeile .bc-text { flex:2 1 150px; }
+      .bc-menge-box { display:flex; gap:6px; align-items:center; flex:1 1 170px; font-size:0.82rem; color:var(--muted); }
+      .bc-menge-box .bc-menge { width:70px; flex:none; }
+      .bc-weg { margin-left:auto; flex:none; }
+    </style>
+    <div id="bc-liste">
+      {% for b in produkt.barcodes or [{}] %}
+      <div class="bc-zeile">
+        <input type="text" name="bc_code" class="bc-code" inputmode="numeric" autocomplete="off" maxlength="50"
+               value="{{ b.code or '' }}" placeholder="z. B. 4006040000000" aria-label="Barcode">
+        <input type="text" name="bc_text" class="bc-text" autocomplete="off" maxlength="60"
+               value="{{ b.bezeichnung or '' }}" placeholder="Bezeichnung, z. B. 6er-Pack" aria-label="Bezeichnung">
+        <span class="bc-menge-box">je Scan
+          <input type="text" name="bc_menge" class="bc-menge" inputmode="decimal" autocomplete="off" maxlength="12"
+                 value="{{ b.menge_text or '' }}" aria-label="Menge je Scan">
+          <span class="bc-einheit">{{ produkt.einheit or '' }}</span>
+          <button type="button" class="btn btn-ghost btn-sm bc-weg" title="Barcode entfernen" aria-label="Barcode entfernen">✕</button>
+        </span>
+      </div>
+      {% endfor %}
+    </div>
+    <div style="display:flex; gap:8px; margin-top:8px;">
+      <button type="button" class="btn btn-ghost btn-sm" id="barcode-scan">📷 Barcode scannen</button>
+      <button type="button" class="btn btn-ghost btn-sm" id="bc-neu">➕ Weiterer Barcode</button>
+    </div>
+    {% include "_scanner.html" %}
+    <span style="font-size:0.72rem; color:var(--muted);">Jeder davon findet das Produkt – beim Scan und in der Suche, für alle MHD und Lagerorte.
+      „je Scan“: so viel wird gebucht. Leer = <span id="bc-leer-hinweis">1</span>.</span>
+  </div>
+  {% else %}
+  <!-- Barcode: wird beim Scan gefüllt; weitere kommen auf der Produktseite dazu -->
   <div class="form-group">
     <label>Barcode (EAN)
       <span style="font-size:0.75rem; color:var(--muted); font-weight:400;">(optional)</span>
@@ -104,16 +168,11 @@
     <div style="display:flex; gap:8px;">
       <input type="text" name="barcode" id="f-barcode" inputmode="numeric" autocomplete="off" maxlength="50"
         style="flex:1; min-width:0;"
-        value="{{ produkt.barcode if produkt and produkt.barcode else '' }}" placeholder="z. B. 4006040000000">
-      {% if produkt %}
-      {# Nur auf der Produktseite – „Neues Produkt“ hat oben schon seinen eigenen Scan #}
-      <button type="button" class="btn btn-ghost" id="barcode-scan" style="flex:none; padding:8px 13px;"
-              title="Barcode scannen" aria-label="Barcode scannen">📷</button>
-      {% endif %}
+        placeholder="z. B. 4006040000000">
     </div>
-    {% if produkt %}{% include "_scanner.html" %}{% endif %}
-    <span style="font-size:0.72rem; color:var(--muted);">Damit findet ein Scan oder die Suche in der Übersicht das Produkt.</span>
+    <span style="font-size:0.72rem; color:var(--muted);">Damit findet ein Scan oder die Suche in der Übersicht das Produkt. Weitere Barcodes: später auf der Produktseite.</span>
   </div>
+  {% endif %}
 
   <!-- Konservierung: Einfrieren / Einkochen -->
   <div class="form-group" style="grid-column: 1 / -1; border-top:1px solid var(--border); padding-top:14px; margin-top:4px;">
@@ -238,20 +297,74 @@ function inhaltUmschalten() {
   grp.style.display = MASS_EINHEITEN.indexOf(e.trim().replace(/\.$/, '').toLowerCase()) >= 0 ? 'none' : '';
   var lab = document.getElementById('inhalt-label');
   if (lab) lab.textContent = e || 'Stück';
+  var opt = sel.options[sel.selectedIndex], je = document.getElementById('preis-je');
+  if (je && opt) je.textContent = opt.getAttribute('data-preis-je') || e;
 }
 document.addEventListener('DOMContentLoaded', inhaltUmschalten);
 {% if produkt %}
 
-// 📷 am Barcode-Feld (Produktseite): scannen statt abtippen – gespeichert wird wie alles andere mit dem Formular
+// Barcode-Liste (Produktseite): Zeilen ergänzen/entfernen, 📷 scannen – gespeichert wird mit dem Formular
 (function () {
+  var liste = document.getElementById('bc-liste'), einheit = document.getElementById('einheit-wahl');
+  if (!liste) return;
+  function zeilen() { return Array.prototype.slice.call(liste.querySelectorAll('.bc-zeile')); }
+  function codeFeld(z) { return z.querySelector('.bc-code'); }
+  function norm(code) { return code.replace(/\D/g, '').replace(/^0(?=\d{12}$)/, ''); }   // UPC-A = EAN-13 mit führender 0
+  function geaendert() { liste.dispatchEvent(new Event('input', { bubbles: true })); }   // „nicht gespeichert“-Warnung
+  function leeren(z) { z.querySelectorAll('input').forEach(function (i) { i.value = ''; }); }
+  function leereZeile() {   // vorhandene leere nehmen, sonst eine neue anhängen
+    var z = zeilen().filter(function (x) { return !codeFeld(x).value.trim(); })[0];
+    if (!z) {
+      z = zeilen()[0].cloneNode(true);
+      leeren(z);
+      liste.appendChild(z);
+    }
+    return z;
+  }
+  function einheitZeigen() {
+    var e = einheit ? einheit.value : '';
+    var mass = MASS_EINHEITEN.indexOf(e.trim().replace(/\.$/, '').toLowerCase()) >= 0;
+    zeilen().forEach(function (z) {
+      z.querySelector('.bc-einheit').textContent = e;
+      z.querySelector('.bc-menge').placeholder = mass ? 'auto' : '1';
+    });
+    document.getElementById('bc-leer-hinweis').textContent =
+      mass ? 'Packungsgröße aus Open Food Facts' : '1' + (e ? ' ' + e : '');
+  }
+  if (einheit) einheit.addEventListener('change', einheitZeigen);
+  einheitZeigen();
+  document.getElementById('bc-neu').onclick = function () {
+    var z = leereZeile();
+    einheitZeigen();
+    codeFeld(z).focus();
+  };
+  liste.addEventListener('click', function (e) {
+    var k = e.target.closest('.bc-weg');
+    if (!k) return;
+    var z = k.closest('.bc-zeile');
+    if (zeilen().length > 1) z.remove(); else leeren(z);
+    geaendert();
+  });
+  // Handscanner im Feld: Enter speichert nicht gleich, sondern springt zur Bezeichnung
+  liste.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' || !e.target.classList.contains('bc-code')) return;
+    e.preventDefault();
+    e.target.closest('.bc-zeile').querySelector('.bc-text').focus();
+  });
+
   var knopf = document.getElementById('barcode-scan');
-  var feld = document.getElementById('f-barcode');
-  if (!knopf || !feld || typeof barcodeScanner !== 'function') return;
+  if (typeof barcodeScanner !== 'function') { knopf.style.display = 'none'; return; }
   var scanner = barcodeScanner(function (code) {
-    feld.value = code;
+    if (zeilen().some(function (z) { return norm(codeFeld(z).value) === norm(code); })) {
+      scanner.status('Barcode ' + code + ' steht schon in der Liste.');
+      return;
+    }
+    codeFeld(leereZeile()).value = code;
+    einheitZeigen();
+    geaendert();
     scanner.status('✔ Barcode ' + code + ' eingetragen – zum Übernehmen „💾 Speichern“ drücken.');
-  }, function () { feld.focus(); });
-  if (scanner.nurFoto) { knopf.textContent = '📸'; knopf.title = 'Barcode fotografieren'; }
+  }, function () { codeFeld(leereZeile()).focus(); });
+  if (scanner.nurFoto) knopf.textContent = '📸 Barcode fotografieren';
   knopf.onclick = scanner.starten;
 })();
 {% endif %}

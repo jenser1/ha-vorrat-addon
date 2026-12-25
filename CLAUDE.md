@@ -61,6 +61,7 @@ CSS-Variablen in `base.html`).
   automatisch das versteckte `_csrf`-Feld ein. AJAX sendet `X-CSRF-Token` (Meta-Tag in `base.html`).
 - **Fremde URLs (SSRF):** Abrufe nur über `_get_sicher()` / `seite_laden()` (nur öffentliche IPs, jeder
   Redirect geprüft, 5-MB-Limit) – nie direkt `requests.get` auf Nutzer- oder Fremd-URLs.
+  Einzige Ausnahme: `grocy_get()` (Grocy steht im Heimnetz) – nur feste `/api`-Pfade, keine Redirects.
 - **Home-Assistant-Anbindung** (`SUPERVISOR_TOKEN`, `_ha_api()` → `http://supervisor/core/api`):
   Sensoren `sensor.vorrat_*` per REST – nicht persistent, darum setzt ein Daemon-Thread
   (`ha_sensoren_aktualisieren`) sie alle 5 Min neu. Kalender per REST + Websocket

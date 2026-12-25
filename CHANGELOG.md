@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.2.0
+
+### 💶 Preis und Geschäft am Produkt
+- Jedes Produkt kann einen Preis und ein Geschäft haben. Das Geschäft ist eine deiner Einkaufslisten, z. B. „Edeka“ oder „Aldi“. Beides gilt für das ganze Produkt, also für alle MHD und Lagerorte
+- Ein Scan auf die Einkaufsliste (Scan-Station, Scanner über Home Assistant) und das automatische Nachkaufen setzen das Produkt auf die Liste seines Geschäfts. Ohne Geschäft gilt wie bisher die Ziel-Liste aus den Einstellungen
+- 🛒 in der Übersicht wählt das Geschäft des Produkts vor; „⚡ Auto“ auf einer Liste lässt Produkte aus, die zu einem anderen Geschäft gehören
+- Der Preis steht gleich auf der Einkaufsliste, auch bei Zutaten aus Rezepten, und lässt sich dort wie bisher ändern – ein geänderter Preis wird auch beim Produkt gespeichert. Bei g/kg und ml/l gibst du ihn je kg bzw. je Liter ein
+- Die Übersicht zeigt bei jedem Produkt den Gesamtpreis (Menge × Preis) und oben die Summe über den ganzen Vorrat – mit Filter die Summe der Auswahl, z. B. nur für den Keller. Produkte ohne Preis zählen nicht mit, ihre Anzahl steht dabei
+- Behoben: Die Übersicht der Einkaufslisten zeigte die Summe einer Liste nie an
+
+### 📥 Import aus Grocy
+- Umstieg von Grocy unter Einstellungen → „📥 Import aus Grocy“: Adresse und API-Schlüssel eintragen, Vorschau prüfen, übernehmen. In Grocy wird nichts geändert, der Schlüssel wird nicht gespeichert
+- Übernommen werden Produkte mit allen Barcodes (auch mit der Menge je Scan), der Bestand mit MHD und Lagerort, angebrochene Packungen, Mindestmengen, der letzte Preis, das Geschäft (als Einkaufsliste), Produktgruppen als Kategorien, Beschreibungen als Notiz und – wenn in Grocy hinterlegt – der Packungsinhalt, z. B. 500 g. Neue Lagerorte, die in Grocy Gefrierschränke sind, werden als ❄️ Gefrierfach markiert
+- In der Vorschau lässt sich jede Einheit zuordnen und je Produkt wählen: neu anlegen, Bestand zum vorhandenen Produkt dazubuchen, nur Barcodes, Preis und Geschäft übernehmen oder auslassen. Vorhandene Produkte erkennt die App am Barcode oder am Namen
+- Ein zweiter Import übernimmt schon importierte Produkte nicht noch einmal
+- Vorher sichert die App ihre Datenbank nach `/share/vorratsverwaltung/sicherungen/`; geht etwas schief, wird nichts übernommen
+- Nicht dabei: Rezepte, Einkaufslisten, Bilder und Aufgaben
+
+### 📷 Mehrere Barcodes pro Produkt
+- Ein Produkt kann beliebig viele Barcodes haben, z. B. verschiedene Marken oder Packungsgrößen – auf der Produktseite scannen, eintippen oder mit ✕ entfernen. Jeder davon findet das Produkt: beim Scan, in der Suche, auf der Einkaufsliste, in der Scan-Station und mit Scannern über Home Assistant
+- Zu jedem Barcode lassen sich auf Wunsch eine Bezeichnung und die Menge je Scan eintragen: Ein 6er-Pack bucht dann gleich 6. Bei Produkten in g/kg/ml/l ersetzt die Menge die Packungsgröße aus Open Food Facts – praktisch, wenn das Produkt dort fehlt
+- Die Barcodes gelten für das ganze Produkt, also für alle MHD und Lagerorte. Auch umgelagerte Teilmengen findet der Scan jetzt
+- Einen unbekannten Barcode einem vorhandenen Produkt zuordnen: Er kommt dazu, statt nach Rückfrage den alten zu ersetzen
+- Bucht ein Scan mehrere Packungen auf einmal aus und reicht die Zeile mit dem frühesten MHD nicht, kommt der Rest aus den nächsten Zeilen
+- „Übernehmen“ bei der Open-Food-Facts-Suche ändert einen schon eingetragenen Barcode nicht mehr
+- Vorhandene Barcodes werden beim ersten Start automatisch übernommen
+
 ## 2.1.0
 
 ### 🔄 Einkaufslisten in Home Assistant

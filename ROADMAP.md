@@ -16,6 +16,14 @@ wünscht.
 
 ## ✅ Schon da
 
+### Neu in Version 2.2.0
+
+- **Preis und Geschäft am Produkt** – das Geschäft bestimmt, auf welche Einkaufsliste ein Produkt kommt, der Preis
+  steht gleich dabei; die Übersicht zeigt den Gesamtpreis je Produkt und für den ganzen Vorrat
+- **Umstieg von Grocy** – Produkte, Barcodes, Bestand mit MHD, Lagerorte, Preise und Geschäfte mit Vorschau übernehmen
+- **Mehrere Barcodes pro Produkt** – z. B. verschiedene Marken für dasselbe Produkt; ein 6er-Pack bucht auf Wunsch
+  gleich 6
+
 ### Neu in Version 2.1.0
 
 - **Scan-Station** – eine eigene Seite fürs Küchen-Tablet mit Handscanner oder Handykamera: Einbuchen, Ausbuchen
@@ -79,19 +87,15 @@ MHD, Rezept-Import und Lesbarkeit sind Beiträge von [@redfox1921](https://githu
 
 ## 🔜 Als Nächstes – in dieser Reihenfolge
 
-### 📷 Barcode-Scan ausbauen
-
-1. **Mehrere Barcodes pro Produkt** – z. B. verschiedene Marken für dasselbe Produkt
-
 ### 🔧 Pflege
 
-2. **Übersetzungen & Sicherheit** – Scan-Texte auf Englisch, Französisch und Spanisch; Produktbilder beim
+1. **Übersetzungen & Sicherheit** – Scan-Texte auf Englisch, Französisch und Spanisch; Produktbilder beim
    Scan nur noch direkt von Open Food Facts laden; den Scanner der Home-Assistant-App bei jedem größeren
    HA-Update prüfen
 
 ### 🧊 Zum Schluss: Eingefrorenes & Eingekochtes – Behälter mit QR-Code
 
-3. **Nie wieder rätseln, was in der Dose im Gefrierschrank steckt:**
+2. **Nie wieder rätseln, was in der Dose im Gefrierschrank steckt:**
    - **Behälter mit festem Code** – Dosen und Gläser bekommen einen QR-Code: als Aufkleber aus der App oder
      den Code, den manche Hersteller schon in den Deckel drucken
    - **Scannen zeigt den Inhalt** – was drin ist, seit wann und bis wann es hält; mit einem Tipp ausbuchen

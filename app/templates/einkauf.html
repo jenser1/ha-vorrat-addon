@@ -165,7 +165,7 @@
         </div>
         <div style="color:var(--muted); font-size:0.8rem;">×</div>
         <input type="text" name="einzelpreis"
-               value="{{ '%.2f'|format(e.einzelpreis)|replace('.', ',') if e.einzelpreis else '' }}"
+               value="{{ e.einzelpreis|preis if e.einzelpreis else '' }}"
                placeholder="0,00"
                style="width:70px; min-width:46px; padding:5px 8px; font-size:0.85rem; text-align:right;"
                oninput="berechneGesamt(this, {{ e.menge }})">
@@ -226,7 +226,7 @@
       <span style="color:var(--muted); font-size:0.78rem; margin-left:6px;">
         {{ e.menge|int if e.menge == e.menge|int else e.menge }} {{ e.einheit }}
         {% if e.einzelpreis %}
-          × {{ '%.2f'|format(e.einzelpreis)|replace('.', ',') }} =
+          × {{ e.einzelpreis|preis }} =
           <strong>{{ '%.2f'|format(e.gesamtpreis)|replace('.', ',') }} {{ waehrung_symbol if waehrung_symbol is defined else '€' }}</strong>
         {% endif %}
       </span>

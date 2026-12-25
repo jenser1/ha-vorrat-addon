@@ -60,7 +60,7 @@
   </button>
   <button type="button" class="st-modus" data-modus="liste" aria-pressed="false">
     <span class="st-icon">🛒</span>Einkaufsliste
-    <small>Nachkaufen – auf „{{ liste_name }}“</small>
+    <small>Nachkaufen – auf die Liste seines Geschäfts, sonst „{{ liste_name }}“</small>
   </button>
 </div>
 {% if fest.hand or fest.kamera %}
@@ -302,8 +302,7 @@
       onWahl: async function (p, k) {
         k.disabled = true;
         try {
-          var j = await barcodeZuordnen(ZUORDNEN_URL.replace('/CODE/', '/' + d.barcode + '/'), p.id, false);
-          if (!j) { k.disabled = false; return; }
+          await barcodeZuordnen(ZUORDNEN_URL.replace('/CODE/', '/' + d.barcode + '/'), p.id, false);
           box.style.display = 'none';
           feld.focus();
           scannen(d.barcode, d.modus);

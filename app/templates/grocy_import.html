@@ -1,0 +1,226 @@
+{% extends "base.html" %}
+{% block title %}Import aus Grocy{% endblock %}
+{% block page_title %}Import aus Grocy{% endblock %}
+
+{% block content %}
+<style>
+  .gi { max-width:760px; margin:0 auto; }
+  .gi code { overflow-wrap:anywhere; white-space:normal; }
+  .gi-klein { color:var(--muted); font-size:0.8rem; line-height:1.5; }
+  .gi-feld { margin-bottom:14px; }
+  .gi-raster { display:grid; grid-template-columns:minmax(90px, 40%) 1fr; gap:8px 12px; align-items:center; }
+  .gi-zeile { display:grid; grid-template-columns:minmax(0, 1fr) 230px; gap:6px 12px; align-items:center;
+              padding:10px 0; border-top:1px solid var(--border); }
+  .gi-zeile:first-of-type { border-top:0; }
+  .gi-name { font-weight:600; overflow-wrap:anywhere; }
+  .gi-zeile .gi-klein { overflow-wrap:anywhere; }
+  .gi-zeile select, .gi-raster select { width:100%; }
+  .gi-aus .gi-name { opacity:0.55; }
+  .gi-zahlen { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+  .gi-zahlen span { background:var(--weich); border-radius:8px; padding:6px 10px; font-size:0.85rem; }
+  @media (max-width: 560px) { .gi-zeile { grid-template-columns:1fr; } }
+</style>
+<div class="gi">
+
+{% if ansicht == "verbinden" %}
+  <div class="card">
+    <div class="card-title" style="margin-bottom:6px;">📥 Import aus Grocy</div>
+    <p class="gi-klein" style="margin-bottom:14px;">
+      Übernimmt Produkte mit allen Barcodes, den Bestand mit MHD und Lagerort, Mindestmengen, Produktgruppen, Preise
+      und Geschäfte.
+      Du siehst zuerst eine Vorschau. In Grocy wird nichts geändert.
+    </p>
+    <form method="post" autocomplete="off" onsubmit="var k = this.querySelector('button'); k.disabled = true; k.textContent = '⏳ Grocy wird gelesen …';">
+      <div class="form-group gi-feld">
+        <label for="gi-adresse">Adresse von Grocy</label>
+        <input type="text" name="adresse" id="gi-adresse" value="{{ adresse }}" required inputmode="url"
+               autocapitalize="off" spellcheck="false" placeholder="http://IP-ADRESSE:PORT">
+      </div>
+      <div class="form-group gi-feld">
+        <label for="gi-schluessel">API-Schlüssel</label>
+        <input type="password" name="schluessel" id="gi-schluessel" required autocomplete="off">
+        <span class="gi-klein">Wird nur für diesen Abruf benutzt und nicht gespeichert.</span>
+      </div>
+      <label style="display:flex; gap:10px; align-items:flex-start; margin-bottom:16px; cursor:pointer;">
+        <input type="checkbox" name="zert_ignorieren" value="1" style="width:auto; margin-top:3px;" {{ 'checked' if zert }}>
+        <span>Zertifikat nicht prüfen<br>
+          <span class="gi-klein">Nur nötig bei https:// mit IP-Adresse. Gilt nur für Adressen im Heimnetz.</span></span>
+      </label>
+      <button type="submit" class="btn btn-primary" style="width:100%;">🔍 Verbinden und Vorschau zeigen</button>
+    </form>
+  </div>
+  <div class="card">
+    <div class="card-title" style="margin-bottom:8px;">So bereitest du Grocy vor</div>
+    <ol style="padding-left:20px; font-size:0.88rem; line-height:1.6;">
+      <li><strong>API-Schlüssel anlegen:</strong> in Grocy oben rechts auf 🔧 → „API-Schlüssel verwalten“ → „Hinzufügen“,
+        dann den Schlüssel kopieren.</li>
+      <li><strong>Port freigeben</strong> (Grocy läuft als App in Home Assistant): Einstellungen → Apps → Grocy →
+        Konfiguration → Netzwerk, dort einen Port eintragen, z. B. 9192, speichern und Grocy neu starten.</li>
+      <li><strong>Adresse eintragen:</strong> <code>http://IP-ADRESSE:PORT</code> – die IP-Adresse von Home Assistant und
+        der Port aus Schritt 2. Ist in der Grocy-App <code>ssl</code> eingeschaltet, mit <code>https://</code>.</li>
+    </ol>
+    <p class="gi-klein" style="margin-top:10px;">
+      Die Adresse der Grocy-Seite in Home Assistant (Seitenleiste) funktioniert hier nicht.
+      Rezepte, Einkaufslisten, Bilder, Aufgaben und Haushaltspläne werden nicht übernommen.
+    </p>
+  </div>
+
+{% elif ansicht == "vorschau" %}
+  <form method="post" id="gi-form">
+    <div class="card">
+      <div class="card-title" style="margin-bottom:6px;">📋 Vorschau</div>
+      <p class="gi-klein">Verbunden mit Grocy {{ version }}. Noch ist nichts übernommen.</p>
+      {% if plan.produkte %}
+      <div class="gi-zahlen" id="gi-zahlen">
+        <span>➕ neu: <strong data-zahl="neu">{{ plan.zahlen.neu }}</strong></span>
+        <span>📦 Bestand dazubuchen: <strong data-zahl="buchen">{{ plan.zahlen.buchen }}</strong></span>
+        <span>🏷️ nur Barcodes, Preis &amp; Geschäft: <strong data-zahl="barcodes">{{ plan.zahlen.barcodes }}</strong></span>
+        <span>⏭️ nicht übernehmen: <strong data-zahl="nein">{{ plan.zahlen.nein }}</strong></span>
+      </div>
+      {% if plan.zahlen.buchen %}
+      <div class="alert alert-warning" style="margin:0;">
+        Bei „Bestand dazubuchen“ kommt die Menge aus Grocy zum vorhandenen Bestand dazu. Führst du ein Produkt schon in
+        beiden Apps, wähle dort „nur Barcodes, Preis &amp; Geschäft“ oder „nicht übernehmen“ – sonst zählt es doppelt.
+      </div>
+      {% endif %}
+      {% if plan.neue_listen %}
+      <p class="gi-klein" style="margin-top:10px;">🛒 Geschäfte werden zu Einkaufslisten. Neu angelegt, sobald ein
+        übernommenes Produkt sie braucht: <strong>{{ plan.neue_listen|join(', ') }}</strong></p>
+      {% endif %}
+      {% else %}
+      <div class="alert alert-info" style="margin:12px 0 0;">In diesem Grocy sind keine Produkte angelegt.</div>
+      {% endif %}
+    </div>
+
+    {% if plan.einheiten %}
+    <div class="card">
+      <div class="card-title" style="margin-bottom:6px;">⚖️ Einheiten</div>
+      <p class="gi-klein" style="margin-bottom:12px;">Links die Einheit in Grocy, rechts die in der App.</p>
+      <div class="gi-raster">
+        {% for e in plan.einheiten %}
+        <label for="gi-e{{ e.id }}">{{ e.name }}</label>
+        <select name="e_{{ e.id }}" id="gi-e{{ e.id }}" onchange="this.form.submit()">
+          {% for o in e.optionen %}
+          <option value="{{ o }}" {{ 'selected' if o == e.ziel }}>{{ o }}{{ ' (neu anlegen)' if o in e.neu }}</option>
+          {% endfor %}
+        </select>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
+    {% if plan.produkte %}
+    <div class="card">
+      <div class="card-header">
+        <span class="card-title">🥫 Produkte ({{ plan.produkte|length }})</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="gi-alle-aus">Alle abwählen</button>
+      </div>
+      {% set namen = {"neu": "➕ neu anlegen", "buchen": "📦 Bestand dazubuchen",
+                      "barcodes": "🏷️ nur Barcodes, Preis & Geschäft", "nein": "⏭️ nicht übernehmen"} %}
+      {% for p in plan.produkte %}
+      <div class="gi-zeile {{ 'gi-aus' if p.aktion == 'nein' }}">
+        <div>
+          <label class="gi-name" for="gi-a{{ p.gid }}">{{ p.name }}</label>
+          <div class="gi-klein">
+            {{ p.summe|zahl(3) if p.zeilen else 'kein Bestand ·' }} {{ p.einheit }}
+            {%- if p.inhalt %} à {{ p.inhalt|zahl(2) }} {{ p.inhalt_einheit }}{% endif %}
+            {%- if p.offen %} · angebrochen{% endif %}
+            {%- if p.zeilen|length == 1 and p.zeilen[0].mhd %} · MHD {{ p.zeilen[0].mhd.strftime('%d.%m.%Y') }}
+            {%- elif p.zeilen|length > 1 %} · {{ p.zeilen|length }} Zeilen (MHD/Lagerort){% endif %}
+            {%- if p.orte or p.ort %} · 📍 {{ p.orte|join(', ') if p.orte else p.ort }}{% endif %}
+            {%- if p.barcodes %} · 🏷️ {{ p.barcodes|length }} Barcode{{ 's' if p.barcodes|length > 1 }}{% endif %}
+            {%- if p.preis_text %} · 💶 {{ p.preis_text }} {{ waehrung_symbol }} je {{ p.einheit|preis_je }}{% endif %}
+            {%- if p.laden %} · 🛒 {{ p.laden }}{% endif %}
+          </div>
+          {% if p.ziel %}
+          <div class="gi-klein">↪ in der App: <strong>{{ p.ziel_name }}</strong> ({{ p.ziel_einheit }}) –
+            {{ {"importiert": "früher übernommen", "barcode": "gleicher Barcode", "name": "gleicher Name"}[p.grund] }}</div>
+          {% endif %}
+          {% for h in p.hinweise %}<div class="gi-klein">ℹ️ {{ h }}</div>{% endfor %}
+        </div>
+        <select name="a_{{ p.gid }}" id="gi-a{{ p.gid }}" class="gi-aktion">
+          {% for a in p.moeglich %}<option value="{{ a }}" {{ 'selected' if a == p.aktion }}>{{ namen[a] }}</option>{% endfor %}
+        </select>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="card">
+      <p class="gi-klein" style="margin-bottom:12px;">
+        Vor dem Import sichert die App ihre Datenbank. Geht etwas schief, wird nichts übernommen.
+      </p>
+      <button type="submit" class="btn btn-primary" id="gi-start" style="width:100%;"
+              formaction="{{ url_for('grocy_import_start', token=token) }}">📥 Import starten</button>
+      <a href="{{ url_for('einstellungen') }}" class="btn btn-ghost" style="width:100%; margin-top:8px; box-sizing:border-box;">Abbrechen</a>
+    </div>
+    {% endif %}
+  </form>
+  <script>
+  (function () {
+    var wahl = Array.prototype.slice.call(document.querySelectorAll(".gi-aktion"));
+    var start = document.getElementById("gi-start");
+    if (!start) return;
+    function zaehlen() {
+      var n = { neu: 0, buchen: 0, barcodes: 0, nein: 0 };
+      wahl.forEach(function (s) {
+        n[s.value]++;
+        s.closest(".gi-zeile").classList.toggle("gi-aus", s.value === "nein");
+      });
+      Object.keys(n).forEach(function (a) { document.querySelector('[data-zahl="' + a + '"]').textContent = n[a]; });
+      var alle = wahl.length - n.nein;
+      start.disabled = !alle;
+      start.textContent = "📥 " + (alle === 1 ? "1 Produkt" : alle + " Produkte") + " übernehmen";
+    }
+    wahl.forEach(function (s) { s.addEventListener("change", zaehlen); });
+    document.getElementById("gi-alle-aus").addEventListener("click", function () {
+      wahl.forEach(function (s) { s.value = "nein"; });
+      zaehlen();
+    });
+    // Nach dem Absenden sperren – aber erst danach, sonst geht das Ziel des Knopfs (formaction) verloren
+    document.getElementById("gi-form").addEventListener("submit", function () {
+      setTimeout(function () { start.disabled = true; start.textContent = "⏳ Bitte warten …"; }, 0);
+    });
+    window.addEventListener("pageshow", zaehlen);   // auch nach „Zurück“ im Browser
+    zaehlen();
+  })();
+  </script>
+
+{% else %}
+  <div class="card">
+    <div class="card-title" style="margin-bottom:6px;">✅ Import abgeschlossen</div>
+    <div class="gi-zahlen">
+      <span>➕ neu angelegt: <strong>{{ bericht.zahlen.neu }}</strong></span>
+      <span>📦 Bestand dazugebucht: <strong>{{ bericht.zahlen.buchen }}</strong></span>
+      <span>🏷️ nur Barcodes, Preis &amp; Geschäft: <strong>{{ bericht.zahlen.barcodes }}</strong></span>
+      <span>⏭️ nicht übernommen: <strong>{{ bericht.zahlen.nein }}</strong></span>
+    </div>
+    <p class="gi-klein" style="margin-bottom:14px;">
+      Stand vor dem Import: <code>/share/vorratsverwaltung/sicherungen/{{ bericht.sicherung }}</code><br>
+      Den API-Schlüssel kannst du in Grocy jetzt wieder löschen.
+    </p>
+    <a href="{{ url_for('index') }}" class="btn btn-primary" style="width:100%; box-sizing:border-box;">📦 Zum Vorrat</a>
+  </div>
+  {% set auffaellig = bericht.zeilen|selectattr('hinweise')|list %}
+  {% if auffaellig %}
+  <div class="card">
+    <div class="card-title" style="margin-bottom:8px;">ℹ️ Hinweise</div>
+    {% for z in auffaellig %}
+    <div class="gi-klein" style="margin-bottom:6px;"><strong>{{ z.name }}</strong>{{ ' (nicht übernommen)' if z.aktion == 'nein' }}:
+      {{ z.hinweise|join('; ') }}</div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <div class="card">
+    <details>
+      <summary style="cursor:pointer; font-weight:600;">Alle Produkte ({{ bericht.zeilen|length }})</summary>
+      <div style="margin-top:10px;">
+        {% for z in bericht.zeilen %}
+        <div class="gi-klein">{{ {"neu": "➕", "buchen": "📦", "barcodes": "🏷️", "nein": "⏭️"}[z.aktion] }} {{ z.name }}
+          {%- if z.aktion in ("buchen", "barcodes") and z.ziel_name != z.name %} → {{ z.ziel_name }}{% endif %}</div>
+        {% endfor %}
+      </div>
+    </details>
+  </div>
+{% endif %}
+</div>
+{% endblock %}

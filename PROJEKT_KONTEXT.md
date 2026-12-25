@@ -4,7 +4,7 @@
 Home Assistant Add-on für Haushalts-Vorratsverwaltung mit Rezepten, Einkaufslisten und Web-Import.
 
 **GitHub:** https://github.com/jenser1/ha-vorrat-addon
-**Aktuelle Version:** 2.1.0
+**Aktuelle Version:** 2.2.0
 
 ---
 
@@ -52,6 +52,7 @@ ha-vorrat-addon/
         ├── rezept_form.html       # Rezept anlegen/bearbeiten
         ├── rezept_pdf_import.html # PDF-Upload & Extraktion
         ├── rezept_web_import.html # Web-Import
+        ├── grocy_import.html      # Import aus Grocy: verbinden, Vorschau, Bericht
         └── einstellungen.html     # Sprache, Währung, Theme
 ```
 
@@ -68,6 +69,18 @@ Produkt: id, name, menge, einheit, mindestmenge, lagerort,
          (alle Konservierungs-/Zusatzspalten: nur per Raw-SQL, nicht im ORM)
          inhalt (Float, Inhalt je Einheit, z.B. 500), inhalt_einheit (g|kg|ml|l|Stück)
          (normale ORM-Spalten + ALTER-TABLE-Migration; bei g/kg/ml/l immer leer)
+         preis (Float, je Einheit – bei g also je g; Eingabe/Anzeige je kg/l über preis_je/preis_faktor),
+         liste_id (Geschäft = EinkaufsListe.id, NULL = Ziel-Liste aus den Einstellungen) – gelten fürs ganze Produkt,
+         NUR über kaufdaten_setzen() schreiben (alle Zeilen); Ziel eines Eintrags: ziel_liste(p), Preis:
+         preis_fuer_eintrag(p, einheit), zurück vom Listeneintrag: preis_am_produkt_merken(e, vorher); Gesamtpreis je Zeile:
+         produkt_wert(p) (auf Cent, Anbruch zählt voll); Löschen einer Liste setzt liste_id zurück (SQLite vergibt IDs neu)
+         barcode = immer der erste aus ProduktBarcode (nur noch für ältere App-Versionen)
+
+ProduktBarcode: id, produkt_id, code, bezeichnung, menge (je Scan, Einheit des Produkts; NULL = automatisch)
+                – beliebig viele je Produkt, Kopie an jeder Zeile (MHD, Lagerort)
+
+GrocyZuordnung: id, grocy_id, grocy_erstellt, produkt_id, name, einheit, importiert – schon übernommene
+                Grocy-Produkte, damit ein zweiter Import nichts doppelt anlegt
 
 ZutatZuordnung: id, begriff (normalisierter Zutatenname, UNIQUE), produkt_name
                 ("" = Zutat nicht aus dem Vorrat prüfen) – gemerkte 🔗-Zuordnung, gilt für alle Rezepte
@@ -160,6 +173,8 @@ Netze, Link-Local, IPv4-in-IPv6 (`::ffff:127.0.0.1`) und HA-interne Hostnamen
 (`supervisor`, `*.local`, …) sind gesperrt – **jeder Redirect wird einzeln geprüft**
 (`allow_redirects=False`). `seite_laden()` streamt mit 5-MB-Limit (`MAX_SEITE_BYTES`).
 Neue Abrufe fremder URLs IMMER über `_get_sicher()`/`seite_laden()`, nie direkt `requests.get`.
+Einzige Ausnahme: `grocy_get()` (Grocy steht im Heimnetz): nur feste `/api`-Pfade, keine Redirects, 20-MB-Limit,
+`grocy_host_pruefen()` sperrt Supervisor, Loopback und Link-Local; Antworttexte werden nie angezeigt.
 Weitere Regeln: notify-Dienstname gegen `NOTIFY_DIENST_RE` (`^[a-z0-9_]+$`, landet im API-Pfad),
 Nachrichtenvorlagen per `str.replace` statt `str.format` (Format-String-Injection),
 Eingabelängen begrenzt (Text-Import 200 KB, URL 2000 Zeichen).
@@ -274,18 +289,28 @@ Werte werden per direktem SQL gespeichert/geladen (nicht ORM).
   - GET /api/barcode/<code>/vorrat (Übersicht): nur eigener Vorrat, ohne OFF und unabhängig vom Filter; ein
     Treffer je Übersichtszeile (_zeilen_schluessel). 1 Treffer → Produktseite, mehrere → Auswahl, keiner →
     /produkt/neu?barcode=<code> (schlägt dort sofort nach)
-  - scan_zubuchmenge(): Packung/Stück → 1, g/kg/ml/l → ganze Packung aus OFF
+  - scan_zubuchmenge(): beim Barcode eingetragene Menge > Packung/Stück → 1, g/kg/ml/l → ganze Packung aus OFF
     (off_inhalt_parsen(gesamt=True), Multipacks über _off_stueckzahl, Tausenderpunkte über _off_zahl)
   - off_bild_speichern(): OFF-Bild über bild_herunterladen() (SSRF-geschützt), Typ per bild_endung()
-  - Feld „Barcode (EAN)“ in _produkt_felder.html (id f-barcode, vom Scan gefüllt) → barcode_aus_formular();
-    barcode_doppelt_hinweis() warnt, wenn ein anderes Produkt denselben Code hat. Auf der Produktseite
-    (nur `{% if produkt %}`) daneben ein 📷-Knopf (seit 2.0.5) – füllt das Feld, gespeichert wird mit „💾“
+  - Import aus Grocy (ab 2.2.0, /grocy-import): grocy_abrufen() holt alles einmal, die Daten liegen 1 h nur im
+    Arbeitsspeicher (GROCY_VORSCHAU), der API-Schlüssel nirgends. grocy_plan(daten, form) rechnet Vorschau UND Import
+    (schreibt nichts), grocy_uebernehmen(plan) führt ihn in EINER Transaktion aus – darin nie Helfer mit eigenem
+    Commit oder eigener Verbindung zum Schreiben benutzen (SQLite-Sperre). Vorher db_sicherung_anlegen() →
+    sicherungen/, die letzten 5. Umrechnung in Grocy: 1 from_qu = factor to_qu. Ein offener Rest von 0,5 Packung
+    wird 1 Packung mit 50 % Füllstand. Preis/Geschäft aus products_last_purchased (sonst Bestand), nur wo noch leer. Geprüft gegen Daten der Grocy-Demo 4.8.1
+  - Mehrere Barcodes je Produkt (ab 2.2.0): Tabelle ProduktBarcode, NUR über barcodes_von(p) (alle Zeilen der
+    Gruppe, ohne Doppelte) / barcodes_setzen(p, liste) (schreibt alle Zeilen der Gruppe + Produkt.barcode, ohne
+    Commit); suchen über produkte_mit_barcode(code) – liefert alle Zeilen des Produkts. db_migrieren() ergänzt
+    bei jedem Start fehlende Einträge aus Produkt.barcode. Wer Produkte direkt anlegt (Tests), ruft danach
+    barcodes_setzen() oder db_migrieren() auf, sonst findet ein Scan sie nicht
+  - Produktseite: Liste in _produkt_felder.html (`{% if produkt %}`, Felder bc_code/bc_text/bc_menge je Zeile, Marker
+    bc_liste) → barcodes_aus_formular(). „Neues Produkt“ hat weiter EIN Feld (id f-barcode, vom Scan gefüllt) →
+    barcode_aus_formular(). barcode_doppelt_hinweis(p, codes) warnt, wenn ein anderes Produkt den Code hat
   - „Vorhandenem Produkt zuordnen“ (seit 2.0.5): static/zuordnen.js (`produktAuswahl(box, opt)` = Suchliste,
     `barcodeZuordnen(url, id, melden)`) auf Übersicht, „Neues Produkt“ und Einkaufsliste.
     GET /api/produkte/auswahl (produkte_auswahl(): ein Eintrag je Name + Einheit, Vertreter = älteste frische
-    Zeile); POST /api/barcode/<code>/zuordnen setzt den Barcode auf alle Zeilen des Produkts – hat es schon
-    einen anderen, erst 409 mit Rückfrage, dann mit ersetzen=1. Weiterhin nur EIN Barcode je Produkt
-  - Übersichtssuche: `<tr data-barcode>`; findet Teil-EAN und UPC/EAN mit führenden Nullen; Enter bei genau
+    Zeile); POST /api/barcode/<code>/zuordnen ergänzt den Barcode beim Produkt (keine Rückfrage mehr)
+  - Übersichtssuche: `<tr data-barcode>` (alle Codes, durch Leerzeichen getrennt); findet Teil-EAN und UPC/EAN mit führenden Nullen; Enter bei genau
     einem Treffer öffnet das Produkt, Enter mit ganzer EAN ohne Treffer sucht im ganzen Vorrat (codeSuchen)
 - Angebrochen-Balken auf der Detailseite: Füllstand-Schieberegler (angebrochen_prozent)
   - Route /produkt/<id>/anbruch (aktion=start/stop/set); unter 15 % → menge-1, angebrochen=0
@@ -347,7 +372,8 @@ Werte werden per direktem SQL gespeichert/geladen (nicht ORM).
   scan_verarbeiten(barcode, modus, menge): aus/ein/liste, unbekannter Code → status „unbekannt“ (nichts
   anlegen). Mehrere Zeilen mit demselben Barcode: scan_reihenfolge() – EINE Stelle, auch für den Scan in
   der App (api_barcode): Bestand zuerst, Eingefrorenes/Eingekochtes/Gefrierfach-Lagerort zuletzt, dann
-  frühestes MHD; bestand/mindestmenge im Ergebnis über gruppe_bestand() je Produkt.
+  frühestes MHD; bestand/mindestmenge im Ergebnis über gruppe_bestand() je Produkt. Ausbuchen von mehr als
+  1 Packung (nicht g/ml) nimmt den Rest von den nächsten Zeilen.
 - Abgleich Einkaufslisten ↔ HA-To-do (#7): je Einkaufsliste höchstens eine To-do-Liste
   (EinkaufsListe.ha_todo_entity), jede To-do-Liste höchstens einer Einkaufsliste (Einstellungen prüfen das);
   HaTodoZuordnung.entity_id = To-do-Liste der Zuordnung. ha_todo_abgleich_einmal() räumt Zuordnungen zu nicht
@@ -381,7 +407,8 @@ Werte werden per direktem SQL gespeichert/geladen (nicht ORM).
 - „Unter Mindestmenge → Einkaufsliste“: EINE Stelle mindestmenge_auf_liste(p, liste, ueberall) für
   „⚡ Auto“, Scan „aus“ und ➖ (nachkauf_pruefen() prüft die Einstellung mindest_auto_liste), gerechnet
   wie unter_mindest_gruppen() über alle MHD-Zeilen (gruppe_zeilen()/gruppe_bestand());
-  Ziel-Liste über standard_einkaufsliste(scan_liste_id).
+  Ziel-Liste über ziel_liste(p): Geschäft des Produkts, sonst standard_einkaufsliste(scan_liste_id).
+  „⚡ Auto“ nimmt über auto_kandidaten(liste) nur Produkte ohne oder mit genau diesem Geschäft.
 - Einkaufsliste per Scan (Listen-Seite, AJAX POST /einkauf/liste/<id>/scan, aktion auf_liste|abhaken|gekauft):
   scan_auf_liste() (Fehlmenge bis Mindestmenge, sonst eine Packung – auch Scan-Event Modus liste),
   scan_eintrag_offen() (verknüpft mit einer Zeile des Produkts oder Freitext mit gleichem Namen),

@@ -103,13 +103,38 @@ class Produkt(db.Model):
     erstellt = db.Column(db.DateTime, default=datetime.utcnow)
     notiz = db.Column(db.Text, default="")
     bild = db.Column(db.String(200), default="")          # Dateiname in /share/.../bilder
-    barcode = db.Column(db.String(50), default="")        # EAN für Open Food Facts
+    barcode = db.Column(db.String(50), default="")        # erster Barcode, siehe ProduktBarcode
     kcal = db.Column(db.Float, nullable=True)              # Nährwerte je 100 g/ml
     eiweiss = db.Column(db.Float, nullable=True)
     fett = db.Column(db.Float, nullable=True)
     kohlenhydrate = db.Column(db.Float, nullable=True)
     inhalt = db.Column(db.Float, nullable=True)            # Inhalt je Einheit, z.B. 500 (g) je Packung
     inhalt_einheit = db.Column(db.String(10), default="")  # g | kg | ml | l | Stück
+    # Preis und Geschäft gelten fürs ganze Produkt (alle Zeilen) – nur über kaufdaten_setzen() schreiben
+    preis = db.Column(db.Float, nullable=True)             # je Einheit (bei g also je g, angezeigt je kg)
+    liste_id = db.Column(db.Integer, nullable=True)        # Geschäft = Einkaufsliste, None = Ziel-Liste (Einstellungen)
+
+class ProduktBarcode(db.Model):
+    """Barcodes eines Produkts (verschiedene Marken, Packungsgrößen). Sie gelten für das ganze Produkt, also
+    alle seine Zeilen (MHD, Lagerorte): Jede Zeile hat eine eigene Kopie, damit beim Löschen oder Umbenennen
+    einer Zeile nichts verloren geht. Nur über barcodes_von() / barcodes_setzen() lesen und schreiben.
+    Produkt.barcode ist immer der erste davon (für ältere Versionen der App)."""
+    id = db.Column(db.Integer, primary_key=True)
+    produkt_id = db.Column(db.Integer, nullable=False, index=True)
+    code = db.Column(db.String(50), nullable=False, index=True)
+    bezeichnung = db.Column(db.String(60), default="")   # z. B. „Marke B, 6er-Pack“
+    menge = db.Column(db.Float, nullable=True)           # so viel bucht ein Scan (Einheit des Produkts); None = automatisch
+
+class GrocyZuordnung(db.Model):
+    """Aus Grocy übernommene Produkte – damit ein zweiter Import nichts doppelt anlegt oder zubucht.
+    Name + Einheit zusätzlich zur ID: Die Zeile kann gelöscht sein, das Produkt (andere MHD) aber noch da."""
+    id = db.Column(db.Integer, primary_key=True)
+    grocy_id = db.Column(db.Integer, nullable=False, index=True)
+    grocy_erstellt = db.Column(db.String(30), default="")  # unterscheidet gleiche IDs verschiedener Grocy-Instanzen
+    produkt_id = db.Column(db.Integer, nullable=False)
+    name = db.Column(db.String(100), default="")
+    einheit = db.Column(db.String(20), default="")
+    importiert = db.Column(db.DateTime, default=datetime.now)
 
 class HaTodoZuordnung(db.Model):
     """Abgleich mit To-do-Listen in Home Assistant: welcher App-Eintrag welchem HA-Eintrag (uid in der
@@ -854,6 +879,39 @@ def menge_anzeige(wert, einheit=""):
         bruch = "¼"  # winzige Menge (0,1 Prise) – nicht als 0 zeigen
     return f"{ganz or ''}{bruch}"
 
+@app.template_filter("preis")
+def preis_text(x):
+    """Preis mit Komma und mindestens 2 Stellen; kleine Preise (je g) genauer: 2.5 → '2,50', 0.0024 → '0,0024'."""
+    if x is None:
+        return ""
+    text = f"{x:.2f}" if abs(x) >= 1 else f"{x:.6f}".rstrip("0")
+    ganz, _, rest = text.partition(".")
+    return f"{ganz},{rest.ljust(2, '0')}"
+
+@app.template_filter("preis_je")
+def preis_je(einheit):
+    """Wofür der Preis am Produkt eingegeben wird: bei g/kg je kg, bei ml/l je l, sonst je Einheit."""
+    return {"g": "kg", "ml": "l"}[einheit_basis(einheit)[0]] if ist_masseinheit(einheit) else (einheit or "Stück")
+
+def preis_faktor(einheit):
+    """Preis je kg/l = Preis je Einheit × Faktor (g → 1000, kg → 1, Packung → 1)."""
+    return 1000 / einheit_basis(einheit)[1] if ist_masseinheit(einheit) else 1.0
+
+@app.template_filter("produktpreis")
+def produktpreis(p):
+    """Preis des Produkts so, wie er eingegeben wird (je kg/l bzw. je Einheit), ohne Währung; '' = keiner."""
+    return preis_text(round(p.preis * preis_faktor(p.einheit), 4)) if p and p.preis is not None else ""
+
+@app.template_filter("betrag")
+def betrag_text(x):
+    """Geldbetrag mit Tausenderpunkt: 1234.5 → '1.234,50'."""
+    return f"{x or 0:,.2f}".translate(str.maketrans(",.", ".,"))
+
+def produkt_wert(p):
+    """Gesamtpreis einer Produktzeile (Menge × Preis, auf Cent gerundet, damit Summen aufgehen); None = kein Preis.
+    Eine angebrochene Packung zählt voll."""
+    return round(max(0.0, p.menge or 0) * p.preis, 2) if p.preis is not None else None
+
 def basis_text(wert, basis, label=None):
     """Menge lesbar: (1500, 'g') → '1,5 kg', (250, 'ml') → '250 ml', (3, 'packung', 'Packung') → '3 Packung'."""
     wert = max(0.0, float(wert or 0))
@@ -1581,14 +1639,14 @@ def unter_mindest_gruppen(produkte):
             ergebnis.append(p)
     return ergebnis
 
-def produkt_zeile_fuer_mhd(p, mhd):
-    """Neue Zeile desselben Produkts für Packungen mit anderem MHD (Menge 0, wird danach zugebucht)."""
-    neu = Produkt(name=p.name, menge=0, einheit=p.einheit, mindestmenge=0, lagerort=p.lagerort,
+def produkt_zeile_kopieren(p, mhd, lagerort):
+    """Neue Zeile desselben Produkts mit anderem MHD oder Lagerort (Menge 0) – ohne Commit."""
+    neu = Produkt(name=p.name, menge=0, einheit=p.einheit, mindestmenge=0, lagerort=lagerort,
                   kategorie=p.kategorie, mhd=mhd, notiz=p.notiz, barcode=p.barcode, kcal=p.kcal,
                   eiweiss=p.eiweiss, fett=p.fett, kohlenhydrate=p.kohlenhydrate,
-                  inhalt=p.inhalt, inhalt_einheit=p.inhalt_einheit)
+                  inhalt=p.inhalt, inhalt_einheit=p.inhalt_einheit, preis=p.preis, liste_id=p.liste_id)
     db.session.add(neu)
-    db.session.commit()
+    db.session.flush()
     if p.bild:
         try:
             ext = p.bild.rsplit(".", 1)[-1]
@@ -1597,10 +1655,14 @@ def produkt_zeile_fuer_mhd(p, mhd):
             neu.bild = bild
         except OSError:
             pass  # Bild ist optional
-    with db.engine.connect() as conn:
-        conn.execute(db.text("UPDATE produkt SET gebinde=(SELECT gebinde FROM produkt WHERE id=:alt) WHERE id=:neu"),
-                     {"alt": p.id, "neu": neu.id})
-        conn.commit()
+    db.session.execute(db.text("UPDATE produkt SET gebinde=(SELECT gebinde FROM produkt WHERE id=:alt) WHERE id=:neu"),
+                       {"alt": p.id, "neu": neu.id})
+    barcodes_setzen(neu, barcodes_von(neu))
+    return neu
+
+def produkt_zeile_fuer_mhd(p, mhd):
+    """Neue Zeile desselben Produkts für Packungen mit anderem MHD (Menge 0, wird danach zugebucht)."""
+    neu = produkt_zeile_kopieren(p, mhd, p.lagerort)
     db.session.commit()
     return neu
 
@@ -1630,6 +1692,7 @@ def index():
     bald_ablaufend = [p for p in produkte if p.mhd and heute <= p.mhd <= in_7_tagen]
     unter_mindest = unter_mindest_gruppen(produkte)
     gruppen = gruppen_summen(produkte)  # über alle Zeilen, unabhängig vom Filter
+    wert_gesamt = sum(produkt_wert(p) or 0 for p in produkte)
     
     # Kategorien und Lagerorte aus allen Produkten (vor Filter)
     kategorien = sorted(set(p.kategorie for p in produkte))
@@ -1689,6 +1752,9 @@ def index():
     if herkunft_filter:
         produkte = [p for p in produkte if getattr(p, "herkunft", "") == herkunft_filter]
 
+    wert_auswahl = sum(produkt_wert(p) or 0 for p in produkte)
+    ohne_preis = len({_gruppen_schluessel(p) for p in produkte if p.preis is None and (p.menge or 0) > 0})
+
     # Eine Zeile je Produkt und Lagerort: Zeilen mit anderem MHD werden unter der mit dem frühesten MHD
     # zusammengefasst (andere Lagerorte und Eingefrorenes/Eingekochtes bleiben eigene Zeilen)
     nach_produkt = {}
@@ -1705,6 +1771,7 @@ def index():
         zeile.gruppe_n = len(aktiv) if len(aktiv) > 1 else 1
         zeile.zeilen = aktiv
         zeile.anzeige_menge = sum(q.menge for q in aktiv) if aktiv else zeile.menge
+        zeile.wert = sum(produkt_wert(q) or 0 for q in aktiv)
         if zeile.gruppe_n > 1 and zeile.inhalt_text:
             ib = einheit_basis(zeile.inhalt_einheit)
             if ib:
@@ -1713,6 +1780,9 @@ def index():
                     for q in aktiv), ib[0])
         sichtbar.append(zeile)
     produkte = sichtbar
+    codes = barcodes_je_produkt()
+    for p in produkte:
+        p.barcodes_text = " ".join(codes.get(_gruppen_schluessel(p), []))
 
     einkauf_count = Einkaufsliste.query.filter_by(erledigt=False).count()
     alle_listen = EinkaufsListe.query.order_by(EinkaufsListe.erstellt.desc()).all()
@@ -1722,6 +1792,8 @@ def index():
         abgelaufen=abgelaufen,
         bald_ablaufend=bald_ablaufend,
         unter_mindest=unter_mindest,
+        wert_gesamt=wert_gesamt, wert_auswahl=wert_auswahl, ohne_preis=ohne_preis,
+        gefiltert=bool(kat_filter or ort_filter or herkunft_filter),
         kategorien=kategorien,
         lagerorte=lagerorte,
         herkuenfte=herkuenfte,
@@ -1754,6 +1826,7 @@ def produkt_form_kontext():
                 richtwerte=EINFRIER_RICHTWERT,
                 einkoch_richtwerte=EINKOCH_RICHTWERT,
                 herkunft_optionen=HERKUNFT_OPTIONEN,
+                kauf_listen=EinkaufsListe.query.order_by(EinkaufsListe.name).all(),
                 heute=date.today().isoformat(),
                 vb_default=monate_addieren(date.today(), 12).isoformat())
 
@@ -1931,6 +2004,10 @@ def produkt_neu():
         for feld in ("kcal", "eiweiss", "fett", "kohlenhydrate"):
             setattr(p, feld, _zahl_oder_none(request.form.get(feld)))
         db.session.add(p)
+        db.session.flush()
+        # Gibt es das Produkt schon (anderes MHD), kommt der Barcode zu seinen bisherigen dazu
+        barcodes_setzen(p, barcodes_von(p) + ([{"code": p.barcode}] if p.barcode else []))
+        kaufdaten_aus_formular(p, request.form)
         db.session.commit()
         off_bild_url = (request.form.get("off_bild_url") or "").strip()
         if p.barcode and off_bild_url.startswith("https://"):
@@ -1952,7 +2029,7 @@ def produkt_neu():
                 conn.commit()
         konservierung_felder_speichern(p.id, request.form)
         flash(f"'{p.name}' wurde hinzugefügt.", "success")
-        barcode_doppelt_hinweis(p)
+        barcode_doppelt_hinweis(p, [barcode_aus_formular(request.form)])
         return redirect(url_for("index"))
     _vorwahl = ""
     if request.args.get("konserv") in ("eingefroren", "eingekocht"):
@@ -1974,6 +2051,36 @@ def _zahl_oder_none(wert):
         return float(v) if v else None
     except ValueError:
         return None
+
+def kaufdaten_setzen(p, preis, liste_id, zeilen=None):
+    """EINZIGE Stelle, die Preis und Geschäft schreibt: gilt für alle Zeilen des Produkts – ohne Commit."""
+    for q in zeilen or gruppe_zeilen(p):
+        q.preis, q.liste_id = preis, liste_id
+
+def kaufdaten_aus_formular(p, form):
+    """Preis und Geschäft aus dem Produktformular. Der Preis steht dort je kg/l bzw. je Einheit. Leer lassen
+    löscht – außer beim Anlegen/Umbenennen auf ein vorhandenes Produkt: Dann gelten dessen Angaben weiter.
+    Fehlen die Felder (alter, noch offener Tab), bleibt alles, wie es ist."""
+    if "preis" not in form or "kauf_liste_id" not in form:
+        return
+    andere = [q for q in gruppe_zeilen(p) if q.id != p.id]
+    # Weitere Zeilen mit denselben Angaben wie p gehörten schon vorher dazu: Leeren ist dann Absicht
+    neu_dabei = [q for q in andere if (q.preis, q.liste_id) != (p.preis, p.liste_id)]
+    roh = form.get("preis", "").strip()
+    preis = _zahl_oder_none(roh)
+    if roh and (preis is None or not (0 <= preis < 1_000_000)):
+        flash(f"Der Preis „{roh}“ ist ungültig und wurde nicht übernommen.", "warning")
+        preis = p.preis
+    elif preis is not None:
+        preis = round(preis / preis_faktor(p.einheit), 9)
+    liste_id = form.get("kauf_liste_id", type=int)
+    if not (liste_id and EinkaufsListe.query.get(liste_id)):
+        liste_id = None
+    if preis is None:
+        preis = next((q.preis for q in neu_dabei if q.preis is not None), None)
+    if liste_id is None:
+        liste_id = next((q.liste_id for q in neu_dabei if q.liste_id), None)
+    kaufdaten_setzen(p, preis, liste_id)
 
 def produkt_bild_naehrwerte_notiz_speichern(p, form, dateien):
     """Bild, Nährwerte und Notiz aus dem Formular der Produktseite übernehmen.
@@ -2015,6 +2122,12 @@ def produkt_bearbeiten(id):
     p = Produkt.query.get_or_404(id)
     if request.method == "GET":
         return redirect(url_for("produkt_detail", id=id) + "#bearbeiten")
+    codes_alt = barcodes_von(p)
+    barcodes_setzen(p, codes_alt)   # auch die übrigen Zeilen behalten sie, falls diese hier gleich anders heißt
+    schluessel_alt = _gruppen_schluessel(p)
+    if p.preis is not None and request.form.get("einheit") != p.einheit:
+        f = einheit_faktor(request.form.get("einheit"), p.einheit)   # nur falls das Preisfeld im Formular fehlt
+        p.preis = p.preis * f if f else None
     p.name = (request.form.get("name") or "").strip() or p.name
     p.menge = max(0.0, _zahl_oder_none(request.form.get("menge")) or 0.0)
     p.einheit = request.form.get("einheit", "Stück")
@@ -2028,9 +2141,12 @@ def produkt_bearbeiten(id):
     except ValueError:
         standard_mhd = None
     p.mhd = konserv_effektives_mhd(request.form, standard_mhd)
-    barcode_alt = p.barcode or ""
-    if "barcode" in request.form:   # alter, noch offener Formular-Tab ohne das Feld löscht nichts
-        p.barcode = barcode_aus_formular(request.form)
+    # Ein alter, noch offener Formular-Tab ohne die Barcode-Liste löscht nichts
+    codes_neu = barcodes_aus_formular(request.form) if "bc_liste" in request.form else codes_alt
+    if _gruppen_schluessel(p) != schluessel_alt:   # umbenannt: heißt jetzt evtl. wie ein vorhandenes Produkt
+        codes_neu = codes_neu + [c for q in gruppe_zeilen(p) if q.id != p.id for c in barcodes_von(q)]
+    barcodes_setzen(p, codes_neu)
+    kaufdaten_aus_formular(p, request.form)
     produkt_bild_naehrwerte_notiz_speichern(p, request.form, request.files)
     db.session.commit()
     # Neue Werte als Stammdaten sichern
@@ -2048,8 +2164,8 @@ def produkt_bearbeiten(id):
         conn.commit()
     konservierung_felder_speichern(id, request.form)
     flash(f"'{p.name}' wurde gespeichert.", "success")
-    if p.barcode != barcode_alt:
-        barcode_doppelt_hinweis(p)
+    bekannt = {barcode_norm(c["code"]) for c in codes_alt}
+    barcode_doppelt_hinweis(p, [c["code"] for c in codes_neu if barcode_norm(c["code"]) not in bekannt])
     if request.form.get("danach") == "uebersicht":
         return redirect(uebersicht_url(id))
     return redirect(url_for("produkt_detail", id=id))
@@ -2106,6 +2222,8 @@ def produkt_loeschen(id):
     name = p.name
     # Listeneinträge bleiben als Freitext stehen (beim Buchen greift dann wieder der Namensvergleich)
     Einkaufsliste.query.filter_by(produkt_id=id).update({"produkt_id": None})
+    barcodes_setzen(p, barcodes_von(p))   # die übrigen Zeilen (MHD, Lagerorte) behalten die Barcodes
+    ProduktBarcode.query.filter_by(produkt_id=id).delete()
     db.session.delete(p)
     db.session.commit()
     flash(f"'{name}' wurde gelöscht.", "info")
@@ -2159,6 +2277,10 @@ def render_produkt_detail(id, **extra):
     p.konserv_methode = "eingekocht" if p.ist_eingekocht else ("eingefroren" if p.ist_eingefroren else "")
     p.inhalt_text, p.gesamt_text, p.offen_text = produkt_inhalt_infos(
         p, p.anbruch_prozent if p.ist_angebrochen else None)
+    p.wert = produkt_wert(p)
+    p.wert_alle = sum(produkt_wert(q) or 0 for q in gruppe_zeilen(p))   # über alle MHD und Lagerorte
+    p.kauf_liste = EinkaufsListe.query.get(p.liste_id) if p.liste_id else None
+    p.barcodes = [dict(c, menge_text=zahl_de(c["menge"], 3) if c["menge"] else "") for c in barcodes_von(p)]
     ib = einheit_basis(p.inhalt_einheit) if p.inhalt_text else None
     # Inhalt einer ganzen Packung in Basis-Einheit – für die Live-Anzeige am Anbruch-Regler
     p.inhalt_basis = (p.inhalt * ib[1], ib[0]) if ib else None
@@ -2443,20 +2565,88 @@ def barcode_aus_formular(form):
     """Barcode-Feld des Produktformulars: nur Ziffern, höchstens 50 Zeichen."""
     return re.sub(r"\D", "", form.get("barcode") or "")[:50]
 
-def barcode_doppelt_hinweis(p):
-    """Warnt, wenn ein anderes Produkt denselben Barcode hat – ein Scan findet nur eins davon."""
-    if not p.barcode:
-        return
-    # Gleicher Name = weitere Zeile mit anderem MHD, das ist gewollt und wird beim Scan zusammengeführt
-    andere = Produkt.query.filter(Produkt.barcode.in_(barcode_varianten(p.barcode)),
-                                  Produkt.id != p.id, Produkt.name != p.name).first()
-    if andere:
-        flash(f"Hinweis: Den Barcode {p.barcode} hat auch „{andere.name}“ – ein Scan findet nur eins der beiden.",
-              "warning")
+def barcode_norm(code):
+    """Vergleichsform: UPC-A und EAN-13 mit führender Null sind gleich (siehe barcode_varianten)."""
+    return code[1:] if len(code) == 13 and code.startswith("0") else code
+
+def barcodes_aus_formular(form):
+    """Barcode-Liste der Produktseite (bc_code/bc_text/bc_menge je Zeile) → [{code, bezeichnung, menge}].
+    Zeilen ohne Barcode zählen nicht; eine ungültige Menge wird gemeldet und weggelassen."""
+    texte, mengen, liste = form.getlist("bc_text"), form.getlist("bc_menge"), []
+    for i, roh in enumerate(form.getlist("bc_code")):
+        code = re.sub(r"\D", "", roh or "")[:50]
+        if not code:
+            continue
+        menge_text = (mengen[i] if i < len(mengen) else "").strip()
+        menge = _zahl_oder_none(menge_text)
+        if menge_text and (menge is None or not (0 < menge < 1_000_000)):
+            flash(f"Die Menge je Scan „{menge_text}“ beim Barcode {code} ist ungültig und wurde nicht übernommen.",
+                  "warning")
+            menge = None
+        liste.append({"code": code, "bezeichnung": (texte[i] if i < len(texte) else "").strip()[:60], "menge": menge})
+    return liste
+
+def _barcodes_ohne_doppelte(liste):
+    """Jeder Barcode einmal (erste Stelle zählt); fehlende Angaben ergänzt ein späterer gleicher Eintrag."""
+    ergebnis = {}
+    for c in liste:
+        e = ergebnis.setdefault(barcode_norm(c["code"]), {"code": c["code"], "bezeichnung": "", "menge": None})
+        e["bezeichnung"] = e["bezeichnung"] or c.get("bezeichnung") or ""
+        e["menge"] = e["menge"] or c.get("menge")
+    return list(ergebnis.values())
+
+def barcodes_von(p):
+    """Alle Barcodes des Produkts über alle seine Zeilen: [{code, bezeichnung, menge}]."""
+    ids = [q.id for q in gruppe_zeilen(p)]
+    zeilen = ProduktBarcode.query.filter(ProduktBarcode.produkt_id.in_(ids)).all()
+    zeilen.sort(key=lambda b: (b.produkt_id != p.id, b.id))
+    return _barcodes_ohne_doppelte([{"code": b.code, "bezeichnung": b.bezeichnung, "menge": b.menge} for b in zeilen])
+
+def barcodes_setzen(p, liste, zeilen=None):
+    """EINZIGE Stelle, die Barcodes schreibt: ersetzt die Liste bei allen Zeilen des Produkts – ohne Commit.
+    zeilen: schon bekannte Zeilen des Produkts (spart beim Import vieler Produkte die Suche danach)."""
+    liste = _barcodes_ohne_doppelte(liste)
+    zeilen = zeilen or gruppe_zeilen(p)
+    ProduktBarcode.query.filter(ProduktBarcode.produkt_id.in_([q.id for q in zeilen])).delete()
+    for q in zeilen:
+        q.barcode = liste[0]["code"] if liste else ""
+        db.session.add_all([ProduktBarcode(produkt_id=q.id, **c) for c in liste])
+
+def barcodes_je_produkt():
+    """{Gruppenschlüssel: [Codes]} für die Suche in der Übersicht – eine Abfrage für alle Produkte."""
+    schluessel, codes = {p.id: _gruppen_schluessel(p) for p in Produkt.query.all()}, {}
+    for b in ProduktBarcode.query.order_by(ProduktBarcode.id).all():
+        if b.produkt_id in schluessel:
+            je = codes.setdefault(schluessel[b.produkt_id], [])
+            if b.code not in je:
+                je.append(b.code)
+    return codes
+
+def produkte_mit_barcode(code):
+    """Alle Produktzeilen zu einem Barcode – auch Zeilen desselben Produkts ohne eigenen Eintrag."""
+    ids = [b.produkt_id for b in ProduktBarcode.query.filter(ProduktBarcode.code.in_(barcode_varianten(code)))]
+    if not ids:
+        return []
+    schluessel = {_gruppen_schluessel(p) for p in Produkt.query.filter(Produkt.id.in_(ids))}
+    return [p for p in Produkt.query.order_by(Produkt.id) if _gruppen_schluessel(p) in schluessel]
+
+def barcode_doppelt_hinweis(p, codes):
+    """Warnt, wenn ein anderes Produkt einen dieser Barcodes hat – ein Scan findet nur eins davon."""
+    for code in filter(None, codes):
+        # Gleicher Name = weitere Zeile mit anderem MHD, das ist gewollt und wird beim Scan zusammengeführt
+        andere = next((q for q in produkte_mit_barcode(code) if q.name != p.name
+                       and _gruppen_schluessel(q) != _gruppen_schluessel(p)), None)
+        if andere:
+            flash(f"Hinweis: Den Barcode {code} hat auch „{andere.name}“ – ein Scan findet nur eins der beiden.",
+                  "warning")
 
 def scan_zubuchmenge(p, code):
-    """Vorschlag für einen Scan in der Einheit des Produkts: Packung/Stück = 1, bei g/kg/ml/l die
-    Packungsgröße aus Open Food Facts. None = unbekannt, dann trägt der Nutzer die Menge ein."""
+    """Vorschlag für einen Scan in der Einheit des Produkts: die beim Barcode eingetragene Menge, sonst
+    Packung/Stück = 1, bei g/kg/ml/l die Packungsgröße aus Open Food Facts. None = unbekannt, dann trägt
+    der Nutzer die Menge ein."""
+    eigene = next((c["menge"] for c in barcodes_von(p) if barcode_norm(c["code"]) == barcode_norm(code)), None)
+    if eigene:
+        return eigene
     if not ist_masseinheit(p.einheit):
         return 1.0
     daten, _ = openfoodfacts_abrufen(code)
@@ -2484,7 +2674,7 @@ def api_barcode(code):
     code = re.sub(r"\D", "", code or "")
     if not (6 <= len(code) <= 14):
         return jsonify({"fehler": "Ungültiger Barcode."}), 400
-    treffer = Produkt.query.filter(Produkt.barcode.in_(barcode_varianten(code))).all()
+    treffer = produkte_mit_barcode(code)
     if treffer:
         treffer = scan_reihenfolge(treffer)
         vorhanden = treffer[0]
@@ -2512,7 +2702,7 @@ def api_barcode_vorrat(code):
     code = re.sub(r"\D", "", code or "")
     if not (6 <= len(code) <= 14):
         return jsonify({"fehler": "Ungültiger Barcode."}), 400
-    varianten = barcode_varianten(code)
+    passend = {_gruppen_schluessel(p) for p in produkte_mit_barcode(code)}
     konserviert, frost = konserv_art(), frost_lagerorte()
     gruppen = {}
     for p in Produkt.query.all():
@@ -2521,7 +2711,7 @@ def api_barcode_vorrat(code):
         gruppen.setdefault(_zeilen_schluessel(p), []).append(p)
     treffer = []
     for zeilen in gruppen.values():
-        if not any((p.barcode or "") in varianten for p in zeilen):
+        if _gruppen_schluessel(zeilen[0]) not in passend:
             continue
         # Gleiche Zeile wie beim Klick auf den Namen in der Übersicht: frühestes MHD, leere zuletzt
         p = min(zeilen, key=lambda q: ((q.menge or 0) <= 0, q.mhd is None, q.mhd or date.max, q.id))
@@ -2601,8 +2791,7 @@ def api_produkte_auswahl():
 @app.route("/api/barcode/<code>/zuordnen", methods=["POST"])
 def api_barcode_zuordnen(code):
     """Unbekannten Barcode einem vorhandenen Produkt zuordnen (z. B. eine andere Marke), statt ein neues
-    anzulegen. Gilt für alle Zeilen des Produkts (MHD, Lagerorte). Pro Produkt gibt es einen Barcode: Einen
-    anderen überschreibt nur ersetzen=1 – sonst 409 mit der Rückfrage. melden=1: Meldung für die nächste Seite."""
+    anzulegen. Er kommt zu den vorhandenen Barcodes des Produkts dazu. melden=1: Meldung für die nächste Seite."""
     code = re.sub(r"\D", "", code or "")
     if not (6 <= len(code) <= 14):
         return jsonify({"fehler": "Ungültiger Barcode."}), 400
@@ -2610,19 +2799,12 @@ def api_barcode_zuordnen(code):
     p = Produkt.query.get(pid) if pid else None
     if not p:
         return jsonify({"fehler": "Produkt nicht gefunden – bitte die Seite neu laden."}), 404
-    zeilen = [q for q in Produkt.query.all() if _gruppen_schluessel(q) == _gruppen_schluessel(p)]
-    varianten = barcode_varianten(code)
-    alt = sorted({q.barcode for q in zeilen if q.barcode and q.barcode not in varianten})
-    if alt and not request.form.get("ersetzen"):
-        return jsonify({"frage": f"„{p.name}“ hat schon den Barcode {', '.join(alt)}. Durch {code} ersetzen? "
-                                 "Ein Scan des alten Barcodes findet das Produkt dann nicht mehr."}), 409
-    for q in zeilen:
-        q.barcode = code
+    barcodes_setzen(p, barcodes_von(p) + [{"code": code}])
     db.session.commit()
     text = f"Barcode {code} ist jetzt bei „{p.name}“ eingetragen."
     if request.form.get("melden"):
         flash(text, "success")
-        barcode_doppelt_hinweis(p)
+        barcode_doppelt_hinweis(p, [code])
     return jsonify({"id": p.id, "name": p.name, "text": text, "url": url_for("produkt_detail", id=p.id)})
 
 @app.route("/produkt/<int:id>/off-suche", methods=["POST"])
@@ -2643,7 +2825,9 @@ def produkt_off_import(id):
         flash(fehler, "danger")
         return redirect(url_for("produkt_detail", id=id))
 
-    p.barcode = daten["barcode"]
+    # Nur ergänzen: Der per Name gesuchte Treffer ist nicht unbedingt die Packung im eigenen Schrank
+    if not barcodes_von(p):
+        barcodes_setzen(p, [{"code": daten["barcode"]}])
     for feld in ("kcal", "eiweiss", "fett", "kohlenhydrate"):
         if daten[feld] is not None:
             setattr(p, feld, daten[feld])
@@ -2731,9 +2915,13 @@ def produkt_umlagern(id):
                 kategorie=p.kategorie,
                 mhd=p.mhd,
                 inhalt=p.inhalt,
-                inhalt_einheit=p.inhalt_einheit
+                inhalt_einheit=p.inhalt_einheit,
+                preis=p.preis,
+                liste_id=p.liste_id
             )
             db.session.add(neu)
+            db.session.flush()
+            barcodes_setzen(neu, barcodes_von(p))
         db.session.commit()
         menge_str = int(menge) if menge == int(menge) else menge
         flash(f"'{p.name}': {menge_str} {p.einheit} von '{alter_ort}' nach '{neuer_ort or '–'}' umgelagert.", "success")
@@ -2781,7 +2969,7 @@ def eintrag_in_bestand(e, produkte=None):
     neu = p is None
     if neu:
         p = Produkt(name=e.name, menge=e.menge, einheit=e.einheit, mindestmenge=e.menge,
-                    kategorie="Nicht zugeordnet", lagerort="")
+                    kategorie="Nicht zugeordnet", lagerort="", preis=e.einzelpreis)
         db.session.add(p)
         db.session.flush()  # ID für die Verknüpfung
         if produkte is not None:
@@ -2813,6 +3001,35 @@ def standard_einkaufsliste(liste_id=None):
         db.session.flush()
     return liste
 
+def ziel_liste(p):
+    """Liste, auf die ein Scan oder der automatische Nachkauf das Produkt setzt: sein Geschäft, sonst die
+    Ziel-Liste aus den Einstellungen – ohne Commit."""
+    return standard_einkaufsliste(p.liste_id if p.liste_id and EinkaufsListe.query.get(p.liste_id)
+                                  else get_settings().scan_liste_id)
+
+def preis_fuer_eintrag(p, einheit):
+    """Preis des Produkts je Einheit des Listeneintrags (1 Packung à 500 g → Preis je g); None = unbekannt."""
+    if not p or p.preis is None:
+        return None
+    f = einheit_faktor(einheit, p.einheit, p.inhalt, p.inhalt_einheit)
+    return round(p.preis * f, 9) if f else None
+
+def preis_am_produkt_merken(e, vorher=None):
+    """Auf der Einkaufsliste eingetragener Preis gilt auch fürs Produkt (umgerechnet in dessen Einheit) – ohne
+    Commit. Unverändert (vorher, so wie angezeigt), leer, 0 oder nicht umrechenbar: Produkt bleibt, wie es ist."""
+    if not e.einzelpreis or not (0 < e.einzelpreis < 1_000_000) or preis_text(vorher) == preis_text(e.einzelpreis):
+        return
+    p = produkt_fuer_eintrag(e)
+    f = einheit_faktor(e.einheit, p.einheit, p.inhalt, p.inhalt_einheit) if p else None
+    if f:
+        kaufdaten_setzen(p, round(e.einzelpreis / f, 9), p.liste_id)
+
+def auto_kandidaten(liste):
+    """Für „⚡ Auto“: Produkte unter Mindestmenge → (für diese Liste, Anzahl mit einem anderen Geschäft)."""
+    alle = unter_mindest_gruppen(Produkt.query.all())
+    passend = [p for p in alle if not p.liste_id or p.liste_id == liste.id]
+    return passend, len(alle) - len(passend)
+
 def gruppe_zeilen(p):
     """Alle Zeilen desselben Produkts (andere MHD) – gleicher Name + gleiche Einheit wie
     _gruppen_schluessel(); mindestens p selbst."""
@@ -2837,13 +3054,13 @@ def mindestmenge_auf_liste(p, liste, ueberall=False):
     if offener_eintrag(p, None if ueberall else liste.id):
         return None
     e = Einkaufsliste(liste=liste, name=p.name, menge=round(mind - summe, 3),
-                      einheit=p.einheit, produkt_id=p.id)
+                      einheit=p.einheit, produkt_id=p.id, einzelpreis=p.preis)
     db.session.add(e)
     return e
 
 def nachkauf_pruefen(p):
     """Nach dem Ausbuchen: bei eingeschalteter Einstellung „unter Mindestmenge automatisch auf die
-    Einkaufsliste“ das Produkt auf die Ziel-Liste setzen (wenn es auf keiner Liste offen steht).
+    Einkaufsliste“ das Produkt auf die Liste seines Geschäfts bzw. die Ziel-Liste setzen (wenn es auf keiner Liste offen steht).
     Gibt den neuen Eintrag oder None zurück – ohne Commit."""
     s = get_settings()
     if not s.mindest_auto_liste:
@@ -2851,7 +3068,7 @@ def nachkauf_pruefen(p):
     summe, mind = gruppe_bestand(p)
     if summe >= (mind or 0):
         return None  # keine Liste anlegen, wenn es nichts nachzukaufen gibt
-    return mindestmenge_auf_liste(p, standard_einkaufsliste(s.scan_liste_id), ueberall=True)
+    return mindestmenge_auf_liste(p, ziel_liste(p), ueberall=True)
 
 # ── Einkaufsliste per Scan ──
 # Leere Packung scannen → auf die Liste (Listen-Seite und Scan-Event Modus „liste“); im Laden scannen →
@@ -2864,7 +3081,8 @@ def scan_auf_liste(p, code, liste, menge=None):
     summe, mind = gruppe_bestand(p)
     fehlend = round((mind or 0) - summe, 3)
     anzahl = round(menge or (fehlend if fehlend > 0 else None) or scan_zubuchmenge(p, code) or 1, 3)
-    e = Einkaufsliste(liste=liste, name=p.name, menge=anzahl, einheit=p.einheit or "", produkt_id=p.id)
+    e = Einkaufsliste(liste=liste, name=p.name, menge=anzahl, einheit=p.einheit or "", produkt_id=p.id,
+                      einzelpreis=p.preis)
     db.session.add(e)
     return e
 
@@ -2911,7 +3129,8 @@ def scan_abhaken(p, code, liste, offen):
     else:
         vorlage = offen or p
         gekauft = Einkaufsliste(liste=liste, name=vorlage.name, menge=round(menge, 3), einheit=einheit,
-                                einzelpreis=offen.einzelpreis if offen else None, erledigt=True,
+                                einzelpreis=offen.einzelpreis if offen else preis_fuer_eintrag(p, einheit),
+                                erledigt=True,
                                 produkt_id=offen.produkt_id if offen else p.id,
                                 position=offen.position if offen else 0)
         db.session.add(gekauft)
@@ -2959,7 +3178,7 @@ def einkauf_liste_neu():
 def einkauf_liste(liste_id):
     liste = EinkaufsListe.query.get_or_404(liste_id)
     alle_listen = EinkaufsListe.query.order_by(EinkaufsListe.erstellt.desc()).all()
-    unter_mindest = unter_mindest_gruppen(Produkt.query.all())
+    unter_mindest, _ = auto_kandidaten(liste)
     offene = Einkaufsliste.query.filter_by(liste_id=liste_id, erledigt=False).order_by(Einkaufsliste.position, Einkaufsliste.hinzugefuegt).all()
     erledigte = Einkaufsliste.query.filter_by(liste_id=liste_id, erledigt=True).all()
     # Wohin würde gebucht? e.produkt = None → beim Einbuchen entstünde „Nicht zugeordnet“ (Zuordnen anbieten);
@@ -2982,6 +3201,8 @@ def einkauf_liste(liste_id):
 def einkauf_liste_loeschen(liste_id):
     l = EinkaufsListe.query.get_or_404(liste_id)
     name = l.name
+    # Kein Verweis darf stehen bleiben: SQLite vergibt die ID der gelöschten Liste evtl. neu
+    Produkt.query.filter_by(liste_id=liste_id).update({"liste_id": None})
     db.session.delete(l)
     db.session.commit()
     flash(f"Liste '{name}' wurde gelöscht.", "info")
@@ -3005,6 +3226,10 @@ def einkauf_hinzufuegen(liste_id):
             einzelpreis=einzelpreis,
             produkt_id=produkt_id
         )
+        if e.einzelpreis is None:
+            e.einzelpreis = preis_fuer_eintrag(produkt_fuer_eintrag(e), e.einheit)
+        else:
+            preis_am_produkt_merken(e)
         db.session.add(e)
         db.session.commit()
     return redirect(url_for("einkauf_liste", liste_id=liste_id))
@@ -3012,10 +3237,11 @@ def einkauf_hinzufuegen(liste_id):
 @app.route("/einkauf/liste/<int:liste_id>/auto", methods=["POST"])
 def einkauf_auto(liste_id):
     liste = EinkaufsListe.query.get_or_404(liste_id)
-    unter_mindest = unter_mindest_gruppen(Produkt.query.all())
+    unter_mindest, andere = auto_kandidaten(liste)
     hinzugefuegt = sum(1 for p in unter_mindest if mindestmenge_auf_liste(p, liste))
     db.session.commit()
-    flash(f"{hinzugefuegt} Artikel hinzugefügt.", "success")
+    flash(f"{hinzugefuegt} Artikel hinzugefügt."
+          + (f" {andere} weitere unter Mindestmenge gibt es in einem anderen Geschäft." if andere else ""), "success")
     return redirect(url_for("einkauf_liste", liste_id=liste_id))
 
 @app.route("/einkauf/liste/<int:liste_id>/scan", methods=["POST"])
@@ -3030,7 +3256,7 @@ def einkauf_scan(liste_id):
         return jsonify({"fehler": "Unbekannte Aktion."}), 400
     if not (6 <= len(code) <= 14):
         return jsonify({"fehler": "Ungültiger Barcode."}), 400
-    kandidaten = Produkt.query.filter(Produkt.barcode.in_(barcode_varianten(code))).all()
+    kandidaten = produkte_mit_barcode(code)
     if not kandidaten:
         # Zum Hinzufügen den Namen aus Open Food Facts vorschlagen; im Laden zählt Tempo, da nicht nachschlagen
         daten = openfoodfacts_abrufen(code)[0] if aktion == "auf_liste" else None
@@ -3065,9 +3291,11 @@ def einkauf_erledigt(id):
     # Preis aktualisieren falls angegeben
     preis_str = request.form.get("einzelpreis", "").strip()
     if preis_str:
+        vorher = e.einzelpreis
         try:
             e.einzelpreis = float(preis_str.replace(",", "."))
-        except: pass
+            preis_am_produkt_merken(e, vorher)
+        except ValueError: pass
     # Optional: in Bestand buchen (nicht doppelt, z. B. bei Doppelklick)
     if request.form.get("in_bestand") and not e.in_bestand:
         eintrag_produkt_aus_formular(e)
@@ -3172,9 +3400,11 @@ def einkauf_leeren(liste_id):
 def einkauf_preis(id):
     e = Einkaufsliste.query.get_or_404(id)
     preis_str = request.form.get("einzelpreis", "").strip()
+    vorher = e.einzelpreis
     try:
         e.einzelpreis = float(preis_str.replace(",", ".")) if preis_str else None
-    except: pass
+        preis_am_produkt_merken(e, vorher)
+    except ValueError: pass
     db.session.commit()
     return redirect(url_for("einkauf_liste", liste_id=e.liste_id))
 
@@ -3355,11 +3585,13 @@ def posten_zur_liste(posten, liste_id=None):
         liste = EinkaufsListe(name="Einkauf")
         db.session.add(liste)
         db.session.flush()
-    hinzugefuegt = 0
+    hinzugefuegt, produkte = 0, Produkt.query.all()
     for name, menge, einheit in posten_zusammenfassen(posten):
         existiert = Einkaufsliste.query.filter_by(liste_id=liste.id, name=name, erledigt=False).first()
         if not existiert:
-            db.session.add(Einkaufsliste(liste_id=liste.id, name=name, menge=menge, einheit=einheit))
+            e = Einkaufsliste(liste_id=liste.id, name=name, menge=menge, einheit=einheit)
+            e.einzelpreis = preis_fuer_eintrag(produkt_fuer_eintrag(e, produkte), einheit)
+            db.session.add(e)
             hinzugefuegt += 1
     return hinzugefuegt, liste
 
@@ -4740,6 +4972,557 @@ def essensplan_sync():
         flash(f"✅ HA-Kalender aktualisiert: {erstellt} Mahlzeiten übertragen.", "success")
     return redirect(url_for("essensplan", woche=woche))
 
+# ── Import aus Grocy (Umstieg) ─────────────────────────────────────────────────
+# Ablauf: Adresse + API-Schlüssel → alles einmal abrufen → Vorschau (grocy_plan) → Import (grocy_uebernehmen).
+# Der Schlüssel wird nur für den Abruf benutzt und nirgends gespeichert, die abgerufenen Daten liegen nur im
+# Arbeitsspeicher. Vorschau und Import rechnen mit demselben Plan.
+
+GROCY_PFLICHT = ("products", "stock", "locations", "quantity_units")
+GROCY_OPTIONAL = ("product_barcodes", "product_groups", "quantity_unit_conversions",   # fehlt in alten Versionen evtl.
+                  "shopping_locations", "products_last_purchased")
+GROCY_MAX_BYTES = 20 * 1024 * 1024
+GROCY_GUELTIG = 3600            # Vorschau verfällt nach einer Stunde
+GROCY_VORSCHAU = {}             # {token: {"zeit", "daten", "version", "bericht"}}
+_GROCY_LOCK = threading.Lock()  # nie zwei Importe gleichzeitig
+SICHERUNG_DIR = os.path.join(os.path.dirname(DB_PATH) or ".", "sicherungen")
+_GROCY_EINHEITEN = {  # Grocy in anderen Sprachen → Einheiten der App
+    "piece": "Stück", "pieces": "Stück", "pièce": "Stück", "pieza": "Stück", "packs": "Packung", "paquet": "Packung",
+    "paquete": "Packung", "can": "Dose", "tin": "Dose", "bottle": "Flasche", "bouteille": "Flasche",
+    "botella": "Flasche", "bag": "Tüte", "gram": "g", "grams": "g", "gramme": "g", "gramo": "g", "kilogram": "kg",
+    "kilogramme": "kg", "kilogramo": "kg", "litre": "l", "litro": "l", "millilitre": "ml", "mililitro": "ml",
+}
+
+class GrocyFehler(Exception):
+    """Abruf aus Grocy fehlgeschlagen – der Text ist für den Nutzer bestimmt."""
+
+def grocy_basis_url(eingabe):
+    """Adresse aufräumen: http:// ergänzen, Seiten wie /stockoverview oder /api abschneiden."""
+    roh = (eingabe or "").strip()
+    if "hassio_ingress" in roh or re.search(r"/[0-9a-z]+_grocy\b", roh):
+        raise GrocyFehler("Das ist die Adresse der Grocy-Seite in Home Assistant – darüber geht der Import nicht. "
+                          "Gib in der Grocy-App einen Port frei und trage http://IP-ADRESSE:PORT ein.")
+    if not re.match(r"^[a-z][a-z0-9+.-]*://", roh, re.I):
+        roh = "http://" + roh
+    try:
+        u = urlparse(roh)
+        host, port = u.hostname, u.port
+    except ValueError:
+        host = None
+    if not host or u.scheme.lower() not in ("http", "https") or u.username or u.password:
+        raise GrocyFehler("Die Adresse ist ungültig – sie sieht z. B. so aus: http://IP-ADRESSE:PORT")
+    pfad = re.sub(r"/(index\.php|api|login|stockoverview|stockentries|products?|manageapikeys|recipes|mealplan|"
+                  r"shoppinglist|locations|users?)(/.*)?$", "", u.path, flags=re.I).rstrip("/")
+    return f"{u.scheme.lower()}://{'[' + host + ']' if ':' in host else host}{f':{port}' if port else ''}{pfad}"
+
+def grocy_host_pruefen(basis):
+    """Grocy steht meist im Heimnetz – darum gilt hier nicht url_sicher(), das interne Adressen sperrt.
+    Dafür ist der Abruf eng begrenzt: nur feste /api-Pfade, keine Weiterleitungen, und nie zum Supervisor,
+    zur App selbst oder zu link-lokalen Adressen. Gibt zurück, ob die Adresse im Heimnetz liegt."""
+    host = urlparse(basis).hostname.rstrip(".").lower()
+    if host in ("supervisor", "hassio", "observer") or host == "localhost" or host.endswith(".localhost"):
+        raise GrocyFehler("Diese Adresse ist nicht erlaubt.")
+    try:
+        ips = [ipaddress.ip_address(i[4][0].split("%")[0]) for i in socket.getaddrinfo(host, None)]
+    except (OSError, UnicodeError, ValueError):
+        raise GrocyFehler(f"„{host}“ wurde nicht gefunden – nimm statt des Namens die IP-Adresse.")
+    ips = [ip.ipv4_mapped if ip.version == 6 and ip.ipv4_mapped else ip for ip in ips]
+    if any(ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified
+           or str(ip) == "172.30.32.2" for ip in ips):   # 172.30.32.2 = Supervisor
+        raise GrocyFehler("Diese Adresse ist nicht erlaubt – nimm die IP-Adresse im Heimnetz, nicht localhost.")
+    return bool(ips) and all(ip.is_private for ip in ips)
+
+def grocy_get(basis, schluessel, pfad, zert_pruefen=True):
+    """Ein GET an die Grocy-API → JSON. Fremde Antworttexte werden nie angezeigt."""
+    try:
+        r = requests.get(f"{basis}/api/{pfad}", headers={"GROCY-API-KEY": schluessel, "Accept": "application/json"},
+                         timeout=(6, 30), allow_redirects=False, stream=True, verify=zert_pruefen)
+    except requests.exceptions.SSLError as e:
+        if "WRONG_VERSION" in str(e).upper() or "RECORD_LAYER" in str(e).upper():
+            raise GrocyFehler("Grocy läuft hier ohne SSL – trage die Adresse mit http:// statt https:// ein.")
+        raise GrocyFehler("Das Zertifikat passt nicht zur Adresse. Nimm den Namen aus dem Zertifikat, oder setze "
+                          "bei einer Adresse im Heimnetz das Häkchen „Zertifikat nicht prüfen“.")
+    except requests.exceptions.Timeout:
+        raise GrocyFehler("Grocy antwortet nicht (Zeitüberschreitung). Stimmen IP-Adresse und Port?")
+    except requests.exceptions.RequestException:
+        raise GrocyFehler("Grocy ist unter dieser Adresse nicht erreichbar. Läuft Grocy, stimmen Adresse und Port, "
+                          "und ist der Port in der Grocy-App freigegeben?")
+    try:
+        if r.status_code in (401, 403):
+            raise GrocyFehler("Grocy lehnt den API-Schlüssel ab. Kopiere ihn noch einmal vollständig aus Grocy.")
+        if 300 <= r.status_code < 400:
+            raise GrocyFehler("Diese Adresse leitet weiter. Trage die Adresse ein, unter der Grocy selbst antwortet "
+                              "(http:// oder https:// beachten).")
+        inhalt = bytearray()
+        for teil in r.iter_content(64 * 1024):
+            inhalt += teil
+            if len(inhalt) > GROCY_MAX_BYTES:
+                raise GrocyFehler("Die Antwort von Grocy ist zu groß.")
+        if r.status_code == 400 and b"HTTPS port" in inhalt:
+            raise GrocyFehler("Grocy läuft hier mit SSL – trage die Adresse mit https:// statt http:// ein.")
+        if r.status_code != 200:
+            raise GrocyFehler(f"Unter dieser Adresse antwortet kein passendes Grocy (Fehler {r.status_code}).")
+        return json.loads(inhalt.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise GrocyFehler("Unter dieser Adresse antwortet etwas anderes als Grocy.")
+    except requests.exceptions.RequestException:
+        raise GrocyFehler("Die Verbindung zu Grocy ist abgebrochen – versuche es noch einmal.")
+    finally:
+        r.close()
+
+def grocy_abrufen(eingabe, schluessel, zert_ignorieren=False):
+    """Alles für den Import abrufen → (Daten je Bereich, Grocy-Version)."""
+    basis = grocy_basis_url(eingabe)
+    schluessel = (schluessel or "").strip()
+    if not re.fullmatch(r"[\x21-\x7e]{1,200}", schluessel):
+        raise GrocyFehler("Der API-Schlüssel fehlt oder enthält ungültige Zeichen.")
+    pruefen = not (grocy_host_pruefen(basis) and zert_ignorieren)   # nur im Heimnetz abschaltbar
+    info = grocy_get(basis, schluessel, "system/info", pruefen)
+    version = info.get("grocy_version") if isinstance(info, dict) else None
+    if not version:
+        raise GrocyFehler("Unter dieser Adresse antwortet etwas anderes als Grocy.")
+    daten = {}
+    for bereich in GROCY_PFLICHT + GROCY_OPTIONAL:
+        try:
+            liste = grocy_get(basis, schluessel, f"objects/{bereich}", pruefen)
+        except GrocyFehler:
+            if bereich in GROCY_PFLICHT:
+                raise
+            liste = []
+        daten[bereich] = [z for z in liste if isinstance(z, dict)] if isinstance(liste, list) else []
+    return daten, str(version.get("Version") if isinstance(version, dict) else version)[:20]
+
+def _gz(wert):
+    """Zahl aus Grocy (Zahl oder Text, je nach Version) → float; Unsinn, nan, inf → 0."""
+    try:
+        x = float(wert)
+    except (TypeError, ValueError):
+        return 0.0
+    return x if math.isfinite(x) else 0.0
+
+def _gid(wert):
+    """ID aus Grocy (Zahl oder Text) → int oder None."""
+    return int(_gz(wert)) or None
+
+def _g_name(z, laenge):
+    return " ".join(str((z or {}).get("name") or "").split())[:laenge].strip()
+
+def _g_mhd(wert):
+    """2999-12-31 heißt in Grocy „läuft nie ab“ → kein MHD."""
+    try:
+        d = datetime.strptime(str(wert or "")[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    return None if d.year >= 2888 else d
+
+def grocy_einheit_vorschlag(u, vorhandene):
+    """Passende Einheit der App („Gramm“ → g, „Packungen“ → Packung), sonst eine neue mit dem Grocy-Namen."""
+    neu = _g_name(u, 20) or "Stück"
+    for name in (u.get("name"), u.get("name_plural")):
+        schl = einheit_schluessel(name)
+        if not schl:
+            continue
+        ziel = _GROCY_EINHEITEN.get(schl)
+        schl = einheit_schluessel(ziel) if ziel else schl
+        treffer = next((e for e in vorhandene if einheit_schluessel(e) == schl), None)
+        if not treffer and einheit_basis(schl):
+            treffer = next((e for e in vorhandene if einheit_basis(e) == einheit_basis(schl)), None)
+        if treffer:
+            return treffer
+        neu = ziel or neu
+    return neu
+
+def einheit_faktor(von, nach, inhalt=None, inhalt_einheit=""):
+    """1 von = x nach; None = nicht umrechenbar. inhalt: Inhalt je Packung, z. B. 1 Packung = 500 g."""
+    if einheit_schluessel(von) == einheit_schluessel(nach):
+        return 1.0
+    v, n, i = einheit_basis(von), einheit_basis(nach), einheit_basis(inhalt_einheit) if inhalt else None
+    if v and n and v[0] == n[0]:
+        return v[1] / n[1]
+    if i and n and not v and i[0] == n[0]:
+        return inhalt * i[1] / n[1]          # Grocy zählt Packungen, die App g/ml
+    if i and v and not n and i[0] == v[0]:
+        return v[1] / (inhalt * i[1])        # umgekehrt
+    return None
+
+def grocy_plan(daten, form=None):
+    """Was ein Import tun würde – für Vorschau UND Import. form: Auswahl aus der Vorschau
+    (e_<Einheit> = Einheit der App, a_<Produkt> = Aktion), None = Vorschläge. Schreibt nichts."""
+    form = form or {}
+    vorhandene = stammdaten_liste("einheit")
+    einheiten = {}
+    for u in daten["quantity_units"]:
+        uid = _gid(u.get("id"))
+        vorschlag, eigene = grocy_einheit_vorschlag(u, vorhandene), _g_name(u, 20) or "Stück"
+        optionen = vorhandene + [e for e in dict.fromkeys((vorschlag, eigene)) if e not in vorhandene]
+        ziel = form.get(f"e_{uid}")
+        ziel = ziel if ziel in optionen else vorschlag
+        einheiten[uid] = {"id": uid, "name": eigene, "ziel": ziel, "optionen": optionen,
+                          "neu": [o for o in optionen if o not in vorhandene],
+                          "faktor": einheit_faktor(grocy_einheit_vorschlag(u, []), ziel) or 1.0}
+    ohne_einheit = {"ziel": "Stück", "faktor": 1.0}
+
+    def schreibweise(typ, laenge, zeilen):
+        """{Grocy-ID: Name} – gibt es den Namen in der App schon (Groß/klein egal), dann in deren Schreibweise."""
+        da = {n.casefold(): n for n in stammdaten_liste(typ)}
+        return {_gid(z.get("id")): da.get(_g_name(z, laenge).casefold(), _g_name(z, laenge)) for z in zeilen}
+    orte = schreibweise("lagerort", 50, daten["locations"])
+    frost = {orte[_gid(z.get("id"))] for z in daten["locations"] if _gz(z.get("is_freezer"))}
+    kategorien = schreibweise("kategorie", 50, daten["product_groups"])
+
+    da = {l.name.strip().casefold(): l.name for l in EinkaufsListe.query.order_by(EinkaufsListe.id.desc())}
+    laeden = {_gid(z.get("id")): da.get(_g_name(z, 100).casefold(), _g_name(z, 100))
+              for z in daten.get("shopping_locations", ())}
+    # Letzter Einkauf je Produkt (Preis je Bestandseinheit, Geschäft): eigene Auskunft von Grocy, sonst der Bestand
+    zuletzt = {}
+    for z in sorted(daten["stock"], key=lambda z: str(z.get("purchased_date") or "")) + daten.get("products_last_purchased", []):
+        alt = zuletzt.get(_gid(z.get("product_id")), (0.0, None))
+        zuletzt[_gid(z.get("product_id"))] = (_gz(z.get("price")) or alt[0], _gid(z.get("shopping_location_id")) or alt[1])
+
+    # Umrechnungen: 1 von = faktor nach; je Produkt gehen vor allgemeinen
+    umrechnung = {}
+    for c in daten["quantity_unit_conversions"]:
+        f = _gz(c.get("factor"))
+        if f > 0:
+            von, nach, pid = _gid(c.get("from_qu_id")), _gid(c.get("to_qu_id")), _gid(c.get("product_id"))
+            umrechnung[(pid, von, nach)] = f
+            umrechnung.setdefault((pid, nach, von), 1 / f)
+    def faktor(pid, von, nach):
+        return 1.0 if von == nach else umrechnung.get((pid, von, nach)) or umrechnung.get((None, von, nach))
+
+    bestand, codes = {}, {}
+    for z in daten["stock"]:
+        bestand.setdefault(_gid(z.get("product_id")), []).append(z)
+    for z in daten["product_barcodes"]:
+        codes.setdefault(_gid(z.get("product_id")), []).append(z)
+
+    # Was es in der App schon gibt
+    gruppen, nach_id, nach_name = {}, {}, {}
+    for p in Produkt.query.order_by(Produkt.id):
+        k = _gruppen_schluessel(p)
+        gruppen.setdefault(k, []).append(p)
+        nach_id[p.id] = k
+    for k, zeilen in gruppen.items():
+        nach_name.setdefault(_einkauf_name_schluessel(zeilen[0].name), []).append(k)
+    code_gehoert = {barcode_norm(b.code): nach_id[b.produkt_id] for b in ProduktBarcode.query if b.produkt_id in nach_id}
+    importiert = {}
+    for z in GrocyZuordnung.query.order_by(GrocyZuordnung.id):
+        k = nach_id.get(z.produkt_id) or ((z.name or "").strip().lower(), z.einheit or "")
+        if k in gruppen:
+            importiert[(z.grocy_id, z.grocy_erstellt or "")] = (k, z)
+
+    produkte, code_vergeben = [], {}
+    for g in sorted(daten["products"], key=lambda g: _g_name(g, 100).lower()):
+        gid, name = _gid(g.get("id")), _g_name(g, 100)
+        if not gid or not name:
+            continue
+        lager_e = _gid(g.get("qu_id_stock"))
+        e = einheiten.get(lager_e, ohne_einheit)
+        einheit, f_einheit, hinweise = e["ziel"], e["faktor"], []
+
+        # Inhalt je Packung aus den Umrechnungen: g/ml zuerst, sonst Stück; bevorzugt je Produkt
+        inhalt, inhalt_einheit = None, ""
+        if not ist_masseinheit(einheit):
+            beste = None
+            for (pid, von, nach), f in umrechnung.items():
+                b = einheit_basis(grocy_einheit_vorschlag({"name": einheiten[nach]["name"]}, [])) if nach in einheiten else None
+                if von != lager_e or pid not in (gid, None) or not b:
+                    continue
+                if b[0] == "stück" and einheit_schluessel(einheit) == "stück":
+                    continue
+                rang = (b[0] == "stück", pid is None, nach)
+                if beste is None or rang < beste[0]:
+                    beste = (rang, f * b[1], {"g": "g", "ml": "ml", "stück": "Stück"}[b[0]])
+            if beste and 0 < beste[1] < 1_000_000:
+                inhalt, inhalt_einheit = round(beste[1], 3), beste[2]
+
+        # Bestand: je MHD und Lagerort eine Zeile
+        zeilen = {}
+        for z in bestand.get(gid, []):
+            menge = _gz(z.get("amount")) * f_einheit
+            if menge <= 0:
+                continue
+            ort = orte.get(_gid(z.get("location_id"))) or orte.get(_gid(g.get("location_id"))) or ""
+            zeile = zeilen.setdefault((_g_mhd(z.get("best_before_date")), ort), {"zu": 0.0, "offen": 0.0})
+            zeile["offen" if _gz(z.get("open")) else "zu"] += menge
+        zeilen = [{"mhd": k[0], "ort": k[1], **v}
+                  for k, v in sorted(zeilen.items(), key=lambda x: (x[0][0] is None, x[0][0] or date.max, x[0][1]))]
+
+        # Schon da? Früher importiert → gleicher Barcode → gleicher Name (gleiche oder umrechenbare Einheit zuerst)
+        eigene_codes = []
+        for b in codes.get(gid, []):
+            roh = re.sub(r"[\s-]", "", str(b.get("barcode") or ""))
+            if not re.fullmatch(r"[0-9]{1,50}", roh):
+                hinweise.append(f"Barcode „{roh[:30]}“ hat nicht nur Ziffern und fehlt")
+                continue
+            be, bm = _gid(b.get("qu_id")) or lager_e, _gz(b.get("amount"))
+            f = faktor(gid, be, lager_e)
+            menge = round((bm if bm > 0 else 1.0) * f * f_einheit, 3) if f and (bm > 0 or be != lager_e) else None
+            if not f:
+                hinweise.append(f"Barcode {roh}: Menge je Scan nicht umrechenbar, bitte prüfen")
+            if menge is not None and (not 0 < menge < 1_000_000 or (menge == 1 and not ist_masseinheit(einheit))):
+                menge = None   # 1 Packung = automatisch
+            eigene_codes.append({"code": roh, "bezeichnung": " ".join(str(b.get("note") or "").split())[:60],
+                                 "menge": menge})
+        merker = importiert.get((gid, str(g.get("row_created_timestamp") or "")))
+        ziel, grund = (merker[0], "importiert") if merker else (None, "")
+        if not ziel:
+            ziel = next((code_gehoert[barcode_norm(c["code"])] for c in eigene_codes
+                         if barcode_norm(c["code"]) in code_gehoert), None)
+            grund = "barcode" if ziel else ""
+        def zielfaktor(k):
+            q = gruppen[k][0]
+            f = einheit_faktor(einheit, q.einheit, inhalt, inhalt_einheit)
+            return f if f is not None else einheit_faktor(einheit, q.einheit, q.inhalt, q.inhalt_einheit)
+        if not ziel:
+            gleich = nach_name.get(_einkauf_name_schluessel(name), [])
+            ziel = min(gleich, key=lambda k: (k[1] != einheit, zielfaktor(k) is None), default=None)
+            grund = "name" if ziel else ""
+        f_ziel = zielfaktor(ziel) if ziel else None
+
+        # Preis und Geschäft – beim vorhandenen Produkt nur, was dort noch fehlt
+        preis, laden_id = zuletzt.get(gid, (0.0, None))
+        preis = round(preis / f_einheit, 9) if 0 < preis < 1_000_000 else None
+        laden = laeden.get(_gid(g.get("shopping_location_id"))) or laeden.get(laden_id) or ""
+        kauf_neu = bool(ziel) and bool((preis and f_ziel and gruppen[ziel][0].preis is None)
+                                       or (laden and not gruppen[ziel][0].liste_id))
+
+        # Mögliche Aktionen und Vorschlag
+        moeglich = []
+        if ziel and f_ziel and zeilen:
+            moeglich.append("buchen")
+        if (name.lower(), einheit) not in gruppen:
+            moeglich.append("neu")
+        if ziel and (eigene_codes or kauf_neu):
+            moeglich.append("barcodes")
+        moeglich.append("nein")
+        aktion = "nein"
+        if grund == "importiert":
+            hinweise.append(f"schon übernommen am {merker[1].importiert.strftime('%d.%m.%Y')}")
+        elif not _gz(g.get("active", 1)):
+            hinweise.append("in Grocy inaktiv")
+        elif _gz(g.get("no_own_stock")):
+            hinweise.append("Oberprodukt ohne eigenen Bestand")
+        elif ziel and f_ziel:
+            aktion = "buchen" if "buchen" in moeglich else "barcodes" if "barcodes" in moeglich else "nein"
+        elif "neu" in moeglich:
+            aktion = "neu"
+        elif "barcodes" in moeglich:
+            aktion = "barcodes"
+        if ziel and not f_ziel:
+            hinweise.append(f"in der App in {gruppen[ziel][0].einheit or 'einer anderen Einheit'} gezählt – "
+                            f"{einheit} lässt sich nicht umrechnen")
+        gewaehlt = form.get(f"a_{gid}")
+        aktion = gewaehlt if gewaehlt in moeglich else aktion
+
+        # Barcodes, die schon zu einem anderen Produkt gehören, bleiben dort – ein Scan findet nur eins
+        behalten = []
+        if aktion != "nein":
+            f_code = (f_ziel or 1.0) if aktion != "neu" else 1.0
+            einheit_ziel = einheit if aktion == "neu" else gruppen[ziel][0].einheit
+            for c in eigene_codes:
+                n = barcode_norm(c["code"])
+                besitzer = code_gehoert.get(n)
+                if (besitzer and (aktion == "neu" or besitzer != ziel)) or code_vergeben.get(n, gid) != gid:
+                    anderer = gruppen[besitzer][0].name if besitzer else "einem anderen Produkt"
+                    hinweise.append(f"Barcode {c['code']} gehört schon zu „{anderer}“ und bleibt dort"
+                                    if besitzer else f"Barcode {c['code']} hat in Grocy schon ein anderes Produkt")
+                    continue
+                code_vergeben[n] = gid
+                if aktion != "neu" and f_ziel != 1.0:
+                    if f_ziel is None:
+                        c = dict(c, menge=None)
+                    elif c["menge"] or not ist_masseinheit(einheit):
+                        m = round((c["menge"] or 1.0) * f_code, 3)
+                        c = dict(c, menge=None if m <= 0 or (m == 1 and not ist_masseinheit(einheit_ziel)) else m)
+                behalten.append(c)
+        text = str(g.get("description") or "")[:20000]
+        produkte.append({
+            "gid": gid, "erstellt": str(g.get("row_created_timestamp") or "")[:30], "name": name, "einheit": einheit,
+            "kategorie": kategorien.get(_gid(g.get("product_group_id"))) or "Sonstiges",
+            "ort": orte.get(_gid(g.get("location_id"))) or "",
+            "mindest": round(max(0.0, _gz(g.get("min_stock_amount"))) * f_einheit, 3),
+            "notiz": BeautifulSoup(text, "html.parser").get_text("\n", strip=True)[:2000] if text else "",
+            "inhalt": inhalt, "inhalt_einheit": inhalt_einheit, "zeilen": zeilen, "preis": preis, "laden": laden,
+            "preis_text": preis_text(round(preis * preis_faktor(einheit), 4)) if preis else "",
+            "summe": round(sum(z["zu"] + z["offen"] for z in zeilen), 3),
+            "offen": any(z["offen"] for z in zeilen),
+            "orte": list(dict.fromkeys(z["ort"] for z in zeilen if z["ort"])),
+            "barcodes": eigene_codes if aktion == "nein" else behalten,
+            "ziel": ziel, "ziel_name": gruppen[ziel][0].name if ziel else "",
+            "ziel_einheit": gruppen[ziel][0].einheit if ziel else "", "ziel_faktor": f_ziel, "grund": grund,
+            "moeglich": moeglich, "aktion": aktion, "hinweise": hinweise})
+    return {"einheiten": [e for e in einheiten.values()
+                          if any(_gid(g.get("qu_id_stock")) == e["id"] for g in daten["products"])],
+            "neue_listen": sorted({p["laden"] for p in produkte if p["laden"]
+                                   and p["laden"].strip().casefold() not in da}),
+            "produkte": produkte, "frost": frost, "gruppen": gruppen,
+            "zahlen": {a: sum(p["aktion"] == a for p in produkte) for a in ("neu", "buchen", "barcodes", "nein")}}
+
+def db_sicherung_anlegen(zweck):
+    """Kopie der Datenbank nach sicherungen/ (die letzten 5 je Zweck bleiben) → Dateiname."""
+    os.makedirs(SICHERUNG_DIR, exist_ok=True)
+    name = f"vorrat_{zweck}_{datetime.now().strftime('%Y-%m-%d_%H%M%S')}.db"
+    quelle, ziel = sqlite3.connect(DB_PATH), sqlite3.connect(os.path.join(SICHERUNG_DIR, name))
+    try:
+        quelle.backup(ziel)
+    finally:
+        ziel.close()
+        quelle.close()
+    alte = sorted(f for f in os.listdir(SICHERUNG_DIR) if re.fullmatch(rf"vorrat_{re.escape(zweck)}_[\d_-]+\.db", f))
+    for f in alte[:-5]:
+        try:
+            os.remove(os.path.join(SICHERUNG_DIR, f))
+        except OSError:
+            pass
+    return name
+
+def _grocy_zubuchen(q, z, faktor):
+    """Eine Bestandszeile aus Grocy auf die Zeile q buchen. Eine offene Packung zählt in der App als ganze
+    Packung mit Füllstand: 0,5 offene Packungen → 1 Packung mit 50 %."""
+    zu, offen, prozent = z["zu"] * faktor, z["offen"] * faktor, 100
+    if 0 < offen < 1 and not ist_masseinheit(q.einheit):
+        prozent, offen = max(1, round(offen * 100)), 1.0
+    q.menge = round((q.menge or 0) + zu + offen, 3)
+    if offen:
+        db.session.flush()
+        db.session.execute(db.text("UPDATE produkt SET angebrochen=1, angebrochen_prozent=:p "
+                                   "WHERE id=:id AND COALESCE(angebrochen, 0)=0"), {"p": prozent, "id": q.id})
+
+def grocy_uebernehmen(plan):
+    """Führt den Plan aus – ohne Commit; bei einem Fehler rollt der Aufrufer alles zurück."""
+    konserviert, gruppen = konserv_art(), plan["gruppen"]
+    neue_orte = set()
+    def merken(typ, name):
+        if name and name not in bekannt[typ]:
+            stammdaten_sicherstellen(typ, name)
+            bekannt[typ].add(name)
+            if typ == "lagerort":
+                neue_orte.add(name)
+    bekannt = {typ: set(stammdaten_liste(typ)) for typ in STAMM_FELD}
+    listen = {l.name.strip().casefold(): l.id for l in EinkaufsListe.query.order_by(EinkaufsListe.id.desc())}
+    def kaufdaten_ergaenzen(zeilen, preis, laden):
+        """Fehlenden Preis und fehlendes Geschäft eintragen; eine Einkaufsliste dafür bei Bedarf anlegen."""
+        q = zeilen[0]
+        liste_id = q.liste_id
+        if laden and not liste_id:
+            k = laden.strip().casefold()
+            if k not in listen:
+                neu = EinkaufsListe(name=laden)
+                db.session.add(neu)
+                db.session.flush()
+                listen[k] = neu.id
+            liste_id = listen[k]
+        kaufdaten_setzen(q, q.preis if q.preis is not None else preis, liste_id, zeilen)
+    for g in plan["produkte"]:
+        if g["aktion"] == "nein":
+            continue
+        if g["aktion"] == "neu":
+            k = (g["name"].lower(), g["einheit"])
+            schon = gruppen.get(k, [])        # zwei Grocy-Produkte mit gleichem Namen
+            merken("einheit", g["einheit"])
+            merken("kategorie", g["kategorie"])
+            zeilen = []
+            for z in g["zeilen"] or [{"mhd": None, "ort": g["ort"], "zu": 0.0, "offen": 0.0}]:
+                merken("lagerort", z["ort"])
+                q = Produkt(name=g["name"], menge=0, einheit=g["einheit"], lagerort=z["ort"], mhd=z["mhd"],
+                            kategorie=g["kategorie"], notiz=g["notiz"], inhalt=g["inhalt"],
+                            inhalt_einheit=g["inhalt_einheit"],
+                            mindestmenge=g["mindest"] if not zeilen and not schon else 0)
+                db.session.add(q)
+                zeilen.append(q)
+                _grocy_zubuchen(q, z, 1.0)
+            db.session.flush()
+            gruppen[k] = schon + zeilen
+            alte_codes = barcodes_von(schon[0]) if schon else []
+            barcodes_setzen(zeilen[0], alte_codes + g["barcodes"], gruppen[k])
+            kaufdaten_ergaenzen(gruppen[k], g["preis"], g["laden"])
+        else:
+            zeilen = gruppen[g["ziel"]]
+            if g["barcodes"]:
+                barcodes_setzen(zeilen[0], barcodes_von(zeilen[0]) + g["barcodes"], zeilen)
+                db.session.flush()
+            f = g["ziel_faktor"]
+            kaufdaten_ergaenzen(zeilen, round(g["preis"] / f, 9) if g["preis"] and f else None, g["laden"])
+            for z in g["zeilen"] if g["aktion"] == "buchen" else ():
+                q = next((q for q in zeilen if q.mhd == z["mhd"] and q.id not in konserviert
+                          and (q.lagerort or "").strip().casefold() == z["ort"].casefold()), None)
+                if not q:
+                    merken("lagerort", z["ort"])
+                    q = produkt_zeile_kopieren(zeilen[0], z["mhd"], z["ort"])
+                    zeilen.append(q)
+                _grocy_zubuchen(q, z, g["ziel_faktor"])
+        db.session.flush()
+        GrocyZuordnung.query.filter_by(grocy_id=g["gid"], grocy_erstellt=g["erstellt"]).delete()
+        db.session.add(GrocyZuordnung(grocy_id=g["gid"], grocy_erstellt=g["erstellt"], produkt_id=zeilen[0].id,
+                                      name=zeilen[0].name, einheit=zeilen[0].einheit))
+    db.session.flush()
+    for ort in neue_orte & plan["frost"]:     # nur neue Lagerorte – vorhandene hat der Nutzer selbst eingestellt
+        db.session.execute(db.text("UPDATE stammdaten SET ist_frost=1 WHERE typ='lagerort' AND name=:n"), {"n": ort})
+
+def _grocy_vorschau_holen(token):
+    jetzt = time.time()
+    for t_alt in [k for k, v in list(GROCY_VORSCHAU.items()) if jetzt - v["zeit"] > GROCY_GUELTIG]:
+        GROCY_VORSCHAU.pop(t_alt, None)
+    v = GROCY_VORSCHAU.get(token)
+    if not v:
+        flash("Die Vorschau ist abgelaufen – bitte noch einmal mit Grocy verbinden.", "info")
+    return v
+
+@app.route("/grocy-import", methods=["GET", "POST"])
+def grocy_import():
+    """Schritt 1: Adresse und API-Schlüssel, alles abrufen. Der Schlüssel wird nicht gespeichert."""
+    adresse, zert = "", False
+    if request.method == "POST":
+        adresse, zert = request.form.get("adresse", "").strip()[:300], bool(request.form.get("zert_ignorieren"))
+        try:
+            daten, version = grocy_abrufen(adresse, request.form.get("schluessel"), zert)
+            token = secrets.token_urlsafe(16)
+            while len(GROCY_VORSCHAU) >= 3:
+                GROCY_VORSCHAU.pop(next(iter(GROCY_VORSCHAU)), None)
+            GROCY_VORSCHAU[token] = {"zeit": time.time(), "daten": daten, "version": version, "bericht": None}
+            return redirect(url_for("grocy_import_vorschau", token=token))
+        except GrocyFehler as e:
+            flash(str(e), "danger")
+    return render_template("grocy_import.html", ansicht="verbinden", adresse=adresse, zert=zert)
+
+@app.route("/grocy-import/<token>", methods=["GET", "POST"])
+def grocy_import_vorschau(token):
+    """Schritt 2: Vorschau mit Auswahl (POST = Einheit geändert, neu berechnen) – danach der Bericht."""
+    v = _grocy_vorschau_holen(token)
+    if not v:
+        return redirect(url_for("grocy_import"))
+    if v["bericht"]:
+        return render_template("grocy_import.html", ansicht="bericht", bericht=v["bericht"])
+    return render_template("grocy_import.html", ansicht="vorschau", token=token, version=v["version"],
+                           plan=grocy_plan(v["daten"], request.form))
+
+@app.route("/grocy-import/<token>/start", methods=["POST"])
+def grocy_import_start(token):
+    """Schritt 3: Datenbank sichern, dann alles in einer Transaktion übernehmen."""
+    with _GROCY_LOCK:
+        v = _grocy_vorschau_holen(token)
+        if not v:
+            return redirect(url_for("grocy_import"))
+        if not v["bericht"]:   # Doppelklick: der erste Import zählt
+            sicherung = ""
+            try:
+                sicherung = db_sicherung_anlegen("vor_grocy_import")
+                plan = grocy_plan(v["daten"], request.form)
+                grocy_uebernehmen(plan)
+                db.session.commit()
+            except Exception as e:
+                db.session.rollback()
+                print(f"Grocy-Import fehlgeschlagen: {type(e).__name__}: {e}", flush=True)
+                flash("Der Import ist fehlgeschlagen, es wurde nichts übernommen. Details stehen im Protokoll der App."
+                      if sicherung else "Die Datenbank ließ sich nicht sichern – der Import wurde nicht gestartet.",
+                      "danger")
+                return redirect(url_for("grocy_import_vorschau", token=token))
+            v["bericht"] = {"zahlen": plan["zahlen"], "sicherung": sicherung,
+                            "zeilen": [{k: g[k] for k in ("name", "aktion", "hinweise", "ziel_name")}
+                                       for g in plan["produkte"]]}
+            v["daten"] = None
+    return redirect(url_for("grocy_import_vorschau", token=token))
+
 # ── Einstellungen Route ────────────────────────────────────────────────────────
 
 @app.route("/einstellungen", methods=["GET", "POST"])
@@ -5203,7 +5986,7 @@ def scan_verarbeiten(barcode, modus, menge=None):
         if menge is None or not (0 < menge < 1_000_000):
             return _scan_ergebnis(barcode, modus, "fehler", "Ungültige Menge.")
 
-    kandidaten = Produkt.query.filter(Produkt.barcode.in_(barcode_varianten(barcode))).all()
+    kandidaten = produkte_mit_barcode(barcode)
     if not kandidaten:
         daten, _ = openfoodfacts_abrufen(barcode)
         name = (daten or {}).get("name") or None
@@ -5221,7 +6004,7 @@ def scan_verarbeiten(barcode, modus, menge=None):
             return _scan_ergebnis(barcode, modus, "ok", f"{p.name} steht schon auf der Einkaufsliste.", p,
                                   kurz=f"{kurz} steht schon auf der Liste",
                                   aktion="schon_auf_liste", auf_einkaufsliste=True)
-        liste = standard_einkaufsliste(get_settings().scan_liste_id)
+        liste = ziel_liste(p)
         e = scan_auf_liste(p, barcode, liste, menge)
         db.session.commit()
         return _scan_ergebnis(barcode, modus, "ok", f"{p.name} steht jetzt auf der Einkaufsliste „{liste.name}“.",
@@ -5236,7 +6019,13 @@ def scan_verarbeiten(barcode, modus, menge=None):
 
     if modus == "aus":
         war_leer = gruppe_bestand(p)[0] <= 0
-        p.menge = max(0, round((p.menge or 0) - wert, 3))
+        # Mehrere Packungen auf einmal (6er-Pack, menge im Event): Reicht diese Zeile nicht, den Rest von den
+        # nächsten nehmen. Eine einzelne Packung (auch in g/ml) leert dagegen höchstens ihre eigene Zeile.
+        rest = wert
+        for q in scan_reihenfolge(gruppe_zeilen(p)) if wert > 1 and not ist_masseinheit(einheit) else [p]:
+            ab = min(q.menge or 0, rest)
+            q.menge = round((q.menge or 0) - ab, 3)
+            rest = round(rest - ab, 3)
         e = nachkauf_pruefen(p)
         db.session.commit()
         summe, mind = gruppe_bestand(p)
@@ -5716,6 +6505,7 @@ def _ha_todo_liste_abgleichen(liste_id, ent, einbuchen):
                 e.produkt_id = p.id
                 if not einheit:
                     e.einheit = p.einheit or e.einheit
+                e.einzelpreis = preis_fuer_eintrag(p, e.einheit)
             db.session.add(e)
             db.session.flush()
         db.session.add(HaTodoZuordnung(eintrag_id=e.id, entity_id=ent, uid=h["uid"], erledigt_stand=False,
@@ -6086,10 +6876,21 @@ def db_migrieren():
             ("einkochdatum", "DATE"),
             ("inhalt", "FLOAT"),
             ("inhalt_einheit", "VARCHAR(10) DEFAULT ''"),
+            ("preis", "FLOAT"),
+            ("liste_id", "INTEGER"),
         ]:
             if tabelle_existiert("produkt") and not spalte_existiert("produkt", spalte):
                 cur.execute(f"ALTER TABLE produkt ADD COLUMN {spalte} {typ}")
                 conn.commit()
+
+        # Bisher ein Barcode je Produkt → Liste der Barcodes. Läuft bei jedem Start und ergänzt nur Fehlendes
+        # (auch einen Barcode, den zwischendurch eine ältere Version der App eingetragen hat).
+        cur.execute("""INSERT INTO produkt_barcode (produkt_id, code, bezeichnung)
+                       SELECT p.id, p.barcode, '' FROM produkt p
+                       WHERE p.barcode IS NOT NULL AND p.barcode != '' AND NOT EXISTS
+                             (SELECT 1 FROM produkt_barcode b WHERE b.produkt_id = p.id AND b.code = p.barcode)""")
+        cur.execute("DELETE FROM produkt_barcode WHERE produkt_id NOT IN (SELECT id FROM produkt)")
+        conn.commit()
 
         # stammdaten: Frost-Flag für Lagerorte
         if tabelle_existiert("stammdaten") and not spalte_existiert("stammdaten", "ist_frost"):

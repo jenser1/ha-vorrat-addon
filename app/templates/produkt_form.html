@@ -240,7 +240,6 @@
         status('Trage den Barcode bei „' + p.name + '“ ein …');
         try {
           var j = await barcodeZuordnen(ZUORDNEN_URL.replace('/CODE/', '/' + code + '/'), p.id, false);
-          if (!j) { status(''); k.disabled = false; return; }
           // Jetzt ist der Barcode bekannt: Nachschlagen zeigt „Schon im Vorrat“ mit Zubuchen
           await nachschlagen(code);
           status('✔ ' + j.text + ' Jetzt die Menge zubuchen.');
